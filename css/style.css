@@ -262,6 +262,7 @@ dialog h2 { font: 800 20px/1.2 "Bricolage Grotesque", sans-serif; letter-spacing
 .formats button { padding: 9px 10px; background: var(--creux); border-radius: 4px; text-align: left; display: grid; } .formats button span { color: var(--gris); }
 .formats button[aria-pressed=true] { background: var(--bleu); color: #fff; } .formats button[aria-pressed=true] span { color: #D5E1FA; }
 .duo { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; margin-top: 12px; }
+.duo.dims { grid-template-columns: 1fr auto 1fr; align-items: end; gap: 6px; } #inverser-dims { margin-bottom: 3px; }
 dialog label:not(.case) { display: grid; gap: 4px; } dialog input:not([type]) { background: var(--champ); border: 0; box-shadow: inset 0 0 0 1px var(--trait); border-radius: 3px; padding: 7px 9px; width: 100%; }
 .note { color: var(--gris); margin-top: 12px; max-width: 46ch; }
 .exp { display: grid; grid-template-columns: 290px 220px; gap: 22px; } .apercu { display: grid; place-items: center; min-height: 200px; background: repeating-conic-gradient(#C9D1D9 0 25%, #fff 0 50%) 0 0 / 16px 16px; border-radius: 3px; padding: 5px; } .apercu canvas { max-width: 100%; }

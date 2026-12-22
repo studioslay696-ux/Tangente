@@ -5,6 +5,7 @@
 {
   const d = $('#nouveau'), F = [['Écran', 1920, 1080], ['Carré', 1080, 1080], ['Story', 1080, 1920], ['Icône', 512, 512], ['A4 (150 ppp)', 1240, 1754], ['Logo', 1200, 800]], w = d.querySelector('[name=w]'), h = d.querySelector('[name=h]'), z = d.querySelector('.formats');
   const mark = () => [...z.children].forEach((b, i) => b.setAttribute('aria-pressed', String(+w.value === F[i][1] && +h.value === F[i][2])));
+  $('#inverser-dims').append(icon('swap')); $('#inverser-dims').addEventListener('click', () => { [w.value, h.value] = [h.value, w.value]; mark(); });
   z.append(...F.map(([n, a, b]) => el('button', { type: 'button', onclick: () => { w.value = a; h.value = b; mark(); } }, n, el('span', {}, `${a} × ${b}`)))); mark(); d.addEventListener('input', mark);
   const start = () => { S.sel.clear(); S.pts.clear(); S.scope = null; pen = null; saveSoon(); setTool('select'); fitAll(); };
   d.addEventListener('close', async () => { if (d.returnValue !== 'ok') return; d.returnValue = ''; const W = clamp(Math.round(calc(w.value, 1200) || 1200), 1, 20000), H = clamp(Math.round(calc(h.value, 800) || 800), 1, 20000); await backup(); doc = newDoc(W, H); initHist('Document vide'); start(); });

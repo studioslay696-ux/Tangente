@@ -41,7 +41,7 @@ const ICO = {
   at0: '<path d="M3 4h14M6 6.500v9M13 6.500v5" stroke-width="2"/>', at1: '<path d="M3 10h14M6 5v10M13 7v6" stroke-width="2"/>', at2: '<path d="M3 16h14M6 4.500v9M13 8.500v5" stroke-width="2"/>', dx: '<path d="M4 3v14M16 3v14M10 6v8" stroke-width="2"/>', dy: '<path d="M3 4h14M3 16h14M6 10h8" stroke-width="2"/>',
   kc: '<path d="M4 15L10 6l6 9"/><rect class="p" x="8" y="4" width="4" height="4"/>', ks: '<path d="M4 15c0-12 12-12 12 0M4 6h12"/><circle class="p" cx="10" cy="6" r="2"/>', ka: '<path d="M4 15c0-12 12-12 12 0M7 6h10"/><circle class="p" cx="10" cy="6" r="2"/>', ku: '<path d="M4 15c0-12 12-12 12 0"/><circle cx="10" cy="6" r="2.500"/>',
   flat: '<path d="M10 5H17v10h-7M10 10h7"/><path d="M10 3v14"/>', caprond: '<path d="M17 5h-7a5 5 0 0 0 0 10h7M10 10h7"/>', capcar: '<path d="M17 5H5v10h12M10 10h7"/>', jm: '<path d="M4 17V4h13M10 17v-7h7"/>', jr: '<path d="M4 17v-7a6 6 0 0 1 6-6h7M10 17v-7h7"/>', jb: '<path d="M4 17V9l5-5h8M10 17v-7h7"/>',
-  fliph: '<path d="M8 5L3 15h5zM12 5l5 10h-5z"/>', flipv: '<path d="M5 8L15 3v5zM5 12l10 5v-5z"/>',
+  swap: '<path d="M4 7.500h11.500M12.500 4.500l3 3-3 3M16 12.500H4.500M7.500 9.500l-3 3 3 3"/>', fliph: '<path d="M8 5L3 15h5zM12 5l5 10h-5z"/>', flipv: '<path d="M5 8L15 3v5zM5 12l10 5v-5z"/>',
   tl: '<path d="M4 5h12M4 10h7M4 15h10"/>', tc: '<path d="M4 5h12M6.500 10h7M5 15h10"/>', tr: '<path d="M4 5h12M9 10h7M6 15h10"/>', path: '<path d="M4 15c1-12 11 0 12-10"/>',
 };
 const icon = n => { const t = document.createElement('template'); t.innerHTML = `<svg class="i" viewBox="0 0 20 20" aria-hidden="true">${ICO[n]}</svg>`; return t.content.firstChild; };
