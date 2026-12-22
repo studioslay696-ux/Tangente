@@ -103,6 +103,9 @@ main { grid-area: main; display: flex; flex-direction: column; min-width: 0; min
 /* Historique ramifié */
 #histo { flex: none; border-top: 1px solid var(--trait); }
 .sans-histo #histo { display: none; }
+#rouvrir-histo { display: none; position: absolute; right: 12px; bottom: 8px; align-items: center; gap: 4px; height: 26px; padding: 0 10px 0 6px; border: 0; border-radius: 3px; background: var(--panneau); color: var(--encre); font: inherit; font-size: 13px; cursor: pointer; box-shadow: 0 0 0 1px var(--trait); }
+#rouvrir-histo:hover { background: var(--creux); } #rouvrir-histo svg { width: 16px; height: 16px; }
+.sans-histo #rouvrir-histo { display: inline-flex; } .sans-histo #pos { right: 124px; } .sans-histo #aide { max-width: calc(100% - 250px); }
 .tete { display: flex; align-items: center; gap: 10px; height: 32px; padding: 0 6px 0 12px; }
 #histo-info { color: var(--gris); flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 #arbre { position: relative; overflow: auto; height: 74px; max-height: 190px; scrollbar-width: thin; }

@@ -223,7 +223,7 @@ function initHist(label = 'Début') {
   hist = { nodes: { [id]: { id, parent: null, kids: [], label, doc: clone(doc), t: Date.now() } }, root: id, cur: id };
 }
 let lastCommit = { key: null, t: 0 };
-const MAX_STATES = 500;
+const MAX_STATES = 32;
 function commit(label, key = null) {
   const now = Date.now(), cur = hist.nodes[hist.cur];
   if (key && lastCommit.key === key && now - lastCommit.t < 900 && !cur.kids.length && cur.parent) {
@@ -237,11 +237,26 @@ function commit(label, key = null) {
   lastCommit = { key, t: now };
   saveSoon(); refresh();
 }
-// Au-delà de 500 états, les plus anciens non ramifiés sont retirés
+// Au-delà de 32 états, les plus anciens sont retirés, sur toutes les branches.
+// Restent toujours : l'état courant et les états épinglés (ils ne comptent pas dans la limite).
+// Chaque état garde un document complet : en retirer un ne change rien aux autres ;
+// ses suites sont rattachées à son parent (ou deviennent la nouvelle racine).
+function dropState(id) {
+  const n = hist.nodes[id], p = n.parent && hist.nodes[n.parent];
+  if (p) {
+    const at = p.kids.indexOf(id); p.kids.splice(at, 1, ...n.kids); n.kids.forEach(k => { hist.nodes[k].parent = p.id; });
+    if (p.next === id) p.next = n.next && n.kids.includes(n.next) ? n.next : n.kids.at(-1);
+  } else { // racine : la suite la plus récente la remplace, les autres s'y rattachent
+    const [heir, ...rest] = [...n.kids].sort((a, b) => hist.nodes[b].t - hist.nodes[a].t); const h = hist.nodes[heir];
+    h.parent = null; rest.forEach(k => { hist.nodes[k].parent = heir; h.kids.unshift(k); }); hist.root = heir;
+  }
+  delete hist.nodes[id];
+}
 function trimHist() {
-  const root = hist.nodes[hist.root];
-  if (Object.keys(hist.nodes).length > MAX_STATES && root.kids.length === 1 && hist.root !== hist.cur) {
-    delete hist.nodes[root.id]; hist.root = root.kids[0]; hist.nodes[hist.root].parent = null;
+  for (;;) {
+    const all = Object.values(hist.nodes), free = all.filter(n => !n.pin && n.id !== hist.cur && !(n.id === hist.root && !n.kids.length));
+    if (all.filter(n => !n.pin).length <= MAX_STATES || !free.length) return;
+    dropState(free.reduce((a, b) => b.t < a.t ? b : a).id);
   }
 }
 async function goTo(id) {
@@ -333,7 +348,7 @@ async function restore() {
 async function openData(h, bms) {
   bitmaps.clear();
   bms.forEach(([id, blob]) => bitmaps.set(id, { blob, canvas: null, used: 0 }));
-  hist = h; doc = clone(h.nodes[h.cur].doc);
+  hist = h; trimHist(); doc = clone(h.nodes[h.cur].doc);
   S.sel.clear(); S.pts.clear(); S.scope = null;
   await loadBitmaps(doc);
 }
