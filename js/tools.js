@@ -39,6 +39,7 @@ function paint() {
   vctx.setTransform(1, 0, 0, 1, 0, 0); vctx.clearRect(0, 0, vue.width, vue.height);
   const { z, x, y } = S.view;
   drawDoc(vctx, [z * dpr, 0, 0, z * dpr, x * dpr, y * dpr], { outline: S.outline });
+  if ((S.proof || S.gamut) && !S.outline) proofCanvas(vue, { proof: S.proof, gamut: S.gamut });
   paintOverlay();
 }
 function paintOverlay() {
@@ -89,6 +90,7 @@ function drawOverlay(ctx, W, H) {
   ctx.strokeStyle = '#D6249F'; snapLines.forEach(l => line(ctx, toScr(l[0]), toScr(l[1])));
   tools[S.tool].overlay?.(ctx);
   if (S.rulers) drawRulers(ctx, W, H);
+  if (S.proof || S.gamut) { const t = [S.proof && 'Épreuve CMJN, papier couché', S.gamut && 'alerte de gamme'].filter(Boolean).join(', '); ctx.font = '500 12px "Plex Cond", sans-serif'; const w = ctx.measureText(t).width + 16; ctx.fillStyle = ROUGE; ctx.fillRect(W - w - 12, H - 30, w, 20); ctx.fillStyle = '#fff'; ctx.fillText(t.charAt(0).toUpperCase() + t.slice(1), W - w - 4, H - 16); }
 }
 function drawRulers(ctx, W, H) {
   const { z, x, y } = S.view, step = [1, 2, 5, 10, 20, 50, 100, 200, 500, 1000, 2000, 5000].find(s => s * z >= 56) || 10000;

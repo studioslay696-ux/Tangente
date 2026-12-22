@@ -229,7 +229,7 @@ const MENUS = {
   Tracé: ['union', 'subtract', 'intersect', 'exclude', '-', 'flatten', 'outline', 'offset', '-', 'simplify', 'join', 'reverse', '-', 'lpeapply'],
   Calque: ['newpixel', 'adjust', '-', 'mask', 'maskinv', 'masksel', 'maskapply', 'maskdel', '-', 'pcopy', 'pcut'],
   Sélection: ['pall', 'pnone', 'pinv', '-', 'pgrow', 'pshrink', 'pfeather', 'psmooth', '-', 'player', 'pquick', 'ppath', '-', 'pfill', 'pcopy', 'pcut', 'mask'],
-  Affichage: ['zoomin', 'zoomout', 'fit', 'z100', 'fitsel', '-', 'wire', 'snap', 'rulers', 'noguides', '-', 'theme', 'hist', 'palette'],
+  Affichage: ['zoomin', 'zoomout', 'fit', 'z100', 'fitsel', '-', 'wire', 'proof', 'gamut', 'snap', 'rulers', 'noguides', '-', 'theme', 'hist', 'palette'],
 };
 const CONTEXT = ['cut', 'copy', 'paste', 'dup', 'del', '-', 'group', 'ungroup', 'clip', 'symbol', 'pattern', '-', 'front', 'back', '-', 'flatten', 'simplify', 'raster'];
 

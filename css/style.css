@@ -186,6 +186,11 @@ input[type=range] { width: 100%; accent-color: var(--nature-texte); }
 .profil { display: flex; align-items: center; } .profil > button:first-child { flex: 1; display: flex; align-items: center; gap: 12px; padding: 6px 8px; border-radius: 3px; text-align: left; }
 .profil > button:first-child:hover { background: var(--creux); } .profil > button[aria-pressed=true]:first-child { background: var(--bleu); color: #fff; }
 
+/* CMJN */
+.cmjn-bloc { display: grid; gap: 4px; } .cmjn-champs { display: grid; grid-template-columns: repeat(4, 1fr); gap: 4px; }
+.champ.cmjn input { min-width: 0; width: 100%; text-align: right; } .hors-gamme { color: #C8321F; }
+.lien { background: none; border: 0; padding: 0; color: var(--bleu-clair); text-decoration: underline; cursor: pointer; font: inherit; }
+
 /* Contraintes */
 .grille-cons { display: grid; grid-template-columns: 1fr 1fr; gap: 4px; margin-bottom: 6px; } .btn.contrainte { justify-content: flex-start; gap: 6px; font-size: 12.5px; padding: 4px 6px; text-align: left; }
 .btn.contrainte b { display: inline-block; min-width: 16px; text-align: center; color: var(--bleu, #1D6BE0); } .cons-ligne { align-items: center; gap: 6px; min-height: 30px; } .cons-ligne .champ, .cons-ligne label { max-width: 110px; }
