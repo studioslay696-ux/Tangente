@@ -109,15 +109,31 @@ main { grid-area: main; display: flex; flex-direction: column; min-width: 0; min
 .tete { display: flex; align-items: center; gap: 10px; height: 32px; padding: 0 6px 0 12px; }
 #histo-info { color: var(--gris); flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 #arbre { position: relative; overflow: auto; height: 74px; max-height: 190px; scrollbar-width: thin; }
-#arbre svg { position: absolute; left: 0; top: 0; fill: none; stroke: var(--gris); stroke-width: 1.5; opacity: .55; pointer-events: none; }
-#arbre svg .vif { stroke: var(--bleu-clair); stroke-width: 2.5; }
-[data-theme=sombre] #arbre svg .vif { stroke: #A8C4FF; }
+#arbre > svg { position: absolute; left: 0; top: 0; fill: none; stroke: var(--gris); stroke-width: 1.5; opacity: .55; pointer-events: none; }
+#arbre > svg .vif { stroke: var(--bleu-clair); stroke-width: 2.5; }
+[data-theme=sombre] #arbre > svg .vif { stroke: #A8C4FF; }
 .etat { position: absolute; width: 58px; height: 42px; border-radius: 3px; background: var(--table); display: grid; place-items: center; overflow: hidden; box-shadow: 0 0 0 1px var(--trait); }
 .etat canvas { max-width: 100%; max-height: 100%; opacity: .55; }
 .etat.vif canvas, .etat:hover canvas { opacity: 1; }
 .etat[aria-current] { box-shadow: 0 0 0 2.5px var(--bleu-clair); }
 [data-theme=sombre] .etat[aria-current] { box-shadow: 0 0 0 2.5px #A8C4FF; }
-.etat.epingle::after { content: ""; position: absolute; top: 3px; right: 3px; width: 8px; height: 8px; border-radius: 50%; background: var(--rouge); box-shadow: 0 0 0 1.5px #fff; }
+.etat.epingle { box-shadow: 0 0 0 1.5px var(--rouge); }
+.pin-etat { position: absolute; z-index: 1; width: 18px; height: 18px; padding: 0; border: 0; border-radius: 3px; display: grid; place-items: center; background: var(--panneau); color: var(--encre); box-shadow: 0 0 0 1px var(--trait); cursor: pointer; opacity: 0; }
+.pin-etat svg.i { width: 13px; height: 13px; stroke: currentColor; stroke-width: 2; }
+.pin-etat.on svg.i circle { fill: #fff; }
+.etat:hover + .pin-etat, .pin-etat:hover, .pin-etat:focus-visible, .pin-etat.on { opacity: 1; }
+.pin-etat.on { background: var(--rouge); color: #fff; box-shadow: none; }
+@media (hover: none) { .pin-etat { opacity: .85; } }
+#liste-epingles { display: inline-flex; align-items: center; gap: 4px; height: 24px; padding: 0 8px 0 5px; border: 0; border-radius: 3px; background: none; color: var(--encre); font: inherit; font-size: 13px; cursor: pointer; white-space: nowrap; }
+#liste-epingles:hover, #liste-epingles[aria-expanded=true] { background: var(--creux); } #liste-epingles svg { width: 15px; height: 15px; }
+.pop.epingles { width: min(400px, calc(100vw - 16px)); padding: 12px; }
+.pop.epingles h3 { margin: 0 0 8px; font-size: 14px; }
+.pop.epingles p { margin: 0; color: var(--gris); }
+.pop.epingles ul { list-style: none; margin: 0; padding: 0; display: grid; gap: 6px; }
+.pop.epingles li { display: grid; grid-template-columns: 1fr auto auto auto; align-items: center; gap: 6px; }
+.pop.epingles li input { min-width: 0; height: 30px; padding: 0 8px; border: 0; border-radius: 3px; background: var(--creux); color: var(--encre); font: inherit; }
+.pop.epingles li span { color: var(--gris); font-size: 12px; white-space: nowrap; }
+.pop.epingles li.actuel input { box-shadow: inset 3px 0 0 var(--bleu-clair); }
 
 /* Colonne de droite */
 #cote { grid-area: cote; border-left: 1px solid var(--trait); display: flex; flex-direction: column; min-height: 0; }

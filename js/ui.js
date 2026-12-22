@@ -134,8 +134,8 @@ function openPicker(anchor, { list, grad = false, prop = 'color', done, none }) 
   draw(); document.body.append(box); placePop(box, anchor.getBoundingClientRect());
 }
 const placePop = (b, r) => { const w = b.offsetWidth, h = b.offsetHeight, side = r.left > innerWidth - 320; b.style.left = clamp(side ? r.left - w - 8 : r.left, 8, Math.max(8, innerWidth - w - 8)) + 'px'; b.style.top = clamp(side ? r.top : r.bottom + 6, 8, Math.max(8, innerHeight - h - 8)) + 'px'; };
-function closePops() { const p = document.querySelectorAll('.pop'); p.forEach(q => q.remove()); $('#menus').querySelectorAll('[aria-expanded=true]').forEach(b => b.setAttribute('aria-expanded', 'false')); return p.length > 0; }
-addEventListener('pointerdown', e => { if (!e.target.closest('.pop, #menus, .pastille, #dessus')) closePops(); }, true);
+function closePops() { const p = document.querySelectorAll('.pop'); p.forEach(q => q.remove()); document.querySelectorAll('#menus [aria-expanded=true], #liste-epingles').forEach(b => b.setAttribute('aria-expanded', 'false')); return p.length > 0; }
+addEventListener('pointerdown', e => { if (!e.target.closest('.pop, #menus, #liste-epingles, .pastille, #dessus')) closePops(); }, true);
 
 // ---------- Menus et palette de commandes ----------
 function openMenu(ids, x, y) {
@@ -334,7 +334,30 @@ $('#filtre').addEventListener('input', renderLayers);
 
 // ---------- Arbre d'historique ----------
 // Chaque état est une vignette ; une branche naît quand on modifie après un retour en arrière.
-const CW = 74, RH = 54; let histKey = '';
+const CW = 74, RH = 54, MAX_PINS = 5; let histKey = '';
+const pinned = () => Object.values(hist.nodes).filter(n => n.pin).sort((a, b) => a.t - b.t);
+// Épingler : l'état n'est plus jamais effacé par le nettoyage. 5 au plus.
+function togglePin(id, ask = false) {
+  const n = hist.nodes[id]; if (!n) return;
+  const end = () => { histKey = ''; saveSoon(); refresh(); if ($('.pop.epingles')) openPins(); };
+  if (n.pin) { n.pin = false; n.name = null; trimHist(); return end(); }
+  if (pinned().length >= MAX_PINS) return toast(`Déjà ${MAX_PINS} états épinglés. Retire-en un dans la liste des épinglés.`);
+  if (!ask) { n.pin = true; n.name = n.label; return end(); }
+  const d = $('#demande'); d.querySelector('label span').textContent = 'Nom de cet état'; const i = d.querySelector('input'); i.value = n.label; d.returnValue = '';
+  d.onclose = () => { if (d.returnValue !== 'ok') return; n.pin = true; n.name = i.value.trim() || n.label; end(); }; d.showModal(); i.select();
+}
+// Liste des états épinglés : ouvrir, renommer, retirer
+function openPins() {
+  closePops(); const a = $('#liste-epingles'), box = el('div', { class: 'pop epingles', role: 'dialog', 'aria-label': 'États épinglés' }), list = pinned();
+  const when = n => new Date(n.t).toLocaleString('fr', { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' });
+  box.append(el('h3', {}, `États épinglés, ${list.length} sur ${MAX_PINS}`), list.length ? el('ul', {}, list.map(n => el('li', { class: n.id === hist.cur ? 'actuel' : '' },
+    el('input', { value: n.name || n.label, 'aria-label': 'Nom de l’état', onchange: e => { n.name = e.target.value.trim() || n.label; histKey = ''; saveSoon(); refresh(); } }),
+    el('span', {}, when(n)),
+    el('button', { type: 'button', class: 'btn', onclick: () => { closePops(); goTo(n.id); } }, 'Ouvrir'),
+    ib('minus', 'Retirer des épinglés', () => togglePin(n.id))))) : el('p', {}, 'Aucun état épinglé. Survole un état de l’historique et clique sur son épingle pour le garder.'));
+  document.body.append(box); a.setAttribute('aria-expanded', 'true'); const r = a.getBoundingClientRect(); box.style.left = clamp(r.right - box.offsetWidth, 8, innerWidth - box.offsetWidth - 8) + 'px'; box.style.top = Math.max(8, r.top - box.offsetHeight - 6) + 'px';
+}
+$('#liste-epingles').addEventListener('click', () => { if ($('.pop.epingles')) closePops(); else openPins(); });
 const seen = new IntersectionObserver(es => es.forEach(e => { if (e.isIntersecting) { seen.unobserve(e.target); thumb(e.target); } }), { root: $('#arbre'), rootMargin: '0px 200px' });
 async function thumb(b) {
   const n = hist.nodes[b.dataset.id]; if (!n) return;
@@ -348,7 +371,7 @@ function layoutHist() {
 }
 function renderHist() {
   if (document.body.classList.contains('sans-histo')) return;
-  const cur = hist.nodes[hist.cur], total = Object.keys(hist.nodes).length, key = [hist.root, hist.cur, total, cur.t, cur.pin, cur.name].join(); if (key === histKey) return; histKey = key;
+  const cur = hist.nodes[hist.cur], total = Object.keys(hist.nodes).length, key = [hist.root, hist.cur, total, cur.t, cur.pin, cur.name, pinned().map(n => n.id)].join(); if (key === histKey) return; histKey = key;
   const { pos, rows } = layoutHist(), box = $('#arbre'), live = new Set(), NS = 'http://www.w3.org/2000/svg', svg = document.createElementNS(NS, 'svg'), W = (Math.max(...Object.values(pos).map(p => p.x)) + 1) * CW + 24;
   for (let n = cur; n; n = hist.nodes[n.parent]) live.add(n.id);
   svg.setAttribute('width', W); svg.setAttribute('height', rows * RH + 8); const els = [];
@@ -357,11 +380,14 @@ function renderHist() {
     if (q) { const a = document.createElementNS(NS, 'path'), x0 = 12 + q.x * CW + 58, y0 = 27 + q.y * RH, y1 = y + 21; a.setAttribute('d', q.y === p.y ? `M${x0} ${y0}H${x}` : `M${x0 - 14} ${y0 + 20}C${x0 - 14} ${y1} ${x0 - 8} ${y1} ${x} ${y1}`); if (live.has(id)) a.setAttribute('class', 'vif'); svg.append(a); }
     const b = el('button', { class: `etat${live.has(id) ? ' vif' : ''}${n.pin ? ' epingle' : ''}`, 'data-id': id, style: `left:${x}px;top:${y}px`, title: `${n.name || n.label} (${new Date(n.t).toLocaleTimeString('fr', { hour: '2-digit', minute: '2-digit' })})`, 'aria-label': n.name || n.label, 'aria-current': id === hist.cur ? 'step' : null, onclick: () => goTo(id) });
     if (n.thumb) b.append(n.thumb); else seen.observe(b); els.push(b);
+    const t = n.pin ? 'Retirer l’épingle' : 'Épingler cet état (il ne sera jamais effacé)';
+    els.push(el('button', { type: 'button', class: `pin-etat${n.pin ? ' on' : ''}`, style: `left:${x + 38}px;top:${y + 2}px`, title: t, 'aria-label': t, 'aria-pressed': String(!!n.pin), onclick: () => togglePin(id) }, icon('pin')));
   }
   const left = box.scrollLeft, tp = box.scrollTop; seen.takeRecords(); box.replaceChildren(svg, ...els); box.style.height = Math.min(rows * RH + 18, 190) + 'px'; box.scrollLeft = left; box.scrollTop = tp;
   const c = pos[hist.cur], cx = 12 + c.x * CW, cy = c.y * RH; if (cx < box.scrollLeft + 20 || cx + CW > box.scrollLeft + box.clientWidth) box.scrollLeft = cx - box.clientWidth / 2; if (cy < box.scrollTop || cy + RH > box.scrollTop + box.clientHeight) box.scrollTop = cy - 10;
   const br = Object.values(hist.nodes).filter(n => !n.kids.length).length;
   $('#histo-info').textContent = `${cur.name || cur.label}. ${total} état${total > 1 ? 's' : ''}${br > 1 ? `, ${br} branches` : ', une branche'}`;
+  const np = pinned().length, lp = $('#liste-epingles'); lp.replaceChildren(icon('pin'), `Épinglés ${np}/${MAX_PINS}`); lp.title = 'Voir les états épinglés';
   const pin = $('#epingle'); pin.replaceChildren(icon('pin')); pin.title = cur.pin ? 'Retirer l’épingle' : 'Épingler et nommer cet état'; pin.setAttribute('aria-label', pin.title); pin.setAttribute('aria-pressed', String(!!cur.pin));
 }
-$('#epingle').addEventListener('click', () => { const n = hist.nodes[hist.cur]; if (n.pin) { n.pin = false; n.name = null; saveSoon(); refresh(); return; } const d = $('#demande'); d.querySelector('label span').textContent = 'Nom de cet état'; const i = d.querySelector('input'); i.value = n.label; d.returnValue = ''; d.onclose = () => { if (d.returnValue !== 'ok') return; n.pin = true; n.name = i.value.trim() || n.label; saveSoon(); refresh(); }; d.showModal(); i.select(); });
+$('#epingle').addEventListener('click', () => togglePin(hist.cur, true));
