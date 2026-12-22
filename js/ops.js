@@ -1,0 +1,261 @@
+// Commandes : menus, raccourcis et palette partagent cette liste.
+'use strict';
+
+const VEC = n => ['path', 'shape', 'bool'].includes(n.type);
+const sels = () => selected().filter(n => !n.locked);
+const need = (f, msg) => { const s = sels().filter(f); if (!s.length) toast(msg); return s; };
+
+// Remplace un objet par un autre au même endroit de la pile
+function replaceNode(id, ...by) { const q = locate(id); q.list.splice(q.i, 1, ...by); }
+function toPathNode(n) { // conversion explicite, sur place
+  if (n.type === 'path') return n;
+  const subs = geom(n);
+  Object.assign(n, { type: 'path', subs, rule: n.rule || 'nonzero' });
+  for (const k of ['kind', 'w', 'h', 'r', 'sides', 'inner', 'm', 'op', 'children']) delete n[k];
+  return n;
+}
+// Retire les objets sélectionnés et renvoie-les avec le point d'insertion du plus haut
+function lift(ns) {
+  const top = locate(ns.at(-1).id), list = top.list, anchor = list.slice(top.i + 1).find(n => !ns.includes(n));
+  ns.forEach(n => { const q = locate(n.id); q.list.splice(q.i, 1); });
+  return { insert: n => list.splice(anchor ? list.indexOf(anchor) : list.length, 0, n) };
+}
+function group(clip = false) {
+  const ns = sels(); if (!ns.length) return toast('Sélectionne des objets à grouper');
+  if (clip && (ns.length < 2 || !VEC(ns.at(-1)))) return toast('Place une forme vectorielle au-dessus des objets à découper');
+  const g = mkGroup([], clip ? 'Masque d’écrêtage' : 'Groupe'), at = lift(ns); g.children = ns; if (clip) g.clip = true;
+  at.insert(g); S.sel = new Set([g.id]); commit(clip ? 'Masque d’écrêtage' : 'Grouper');
+}
+function ungroup() {
+  const gs = need(n => n.children, 'Sélectionne un groupe'); if (!gs.length) return;
+  const ids = [];
+  gs.forEach(g => {
+    let out = g.children;
+    if (g.type === 'group' && g.rep) out = repMats(g).flatMap((M, i) => g.children.map(c => { const k = i ? freshIds(clone(c)) : c; transform(k, M); return k; }));
+    replaceNode(g.id, ...out); ids.push(...out.map(n => n.id));
+  });
+  S.sel = new Set(ids); commit('Dégrouper');
+}
+function boolean(op) {
+  const one = sels();
+  if (one.length === 1 && one[0].type === 'bool') { one[0].op = op; one[0].name = BOOL_NAMES[op]; commit(BOOL_NAMES[op]); return; }
+  const ns = one.filter(VEC); if (ns.length < 2) return toast('Sélectionne au moins deux formes');
+  const src = op === 'subtract' ? ns[0] : ns.at(-1), b = { ...base('bool', BOOL_NAMES[op]), op, rule: 'nonzero', fills: clone(src.fills), strokes: clone(src.strokes) };
+  const at = lift(ns); b.children = ns; at.insert(b); S.sel = new Set([b.id]); commit(BOOL_NAMES[op]);
+}
+const BOOL_NAMES = { union: 'Union', subtract: 'Soustraction', intersect: 'Intersection', exclude: 'Exclusion' };
+function flatten() {
+  const ns = need(n => ['shape', 'bool'].includes(n.type), 'Sélectionne une forme dynamique ou un booléen'); if (!ns.length) return;
+  ns.forEach(toPathNode); commit('Convertir en tracé');
+}
+function outlineStroke() {
+  const ns = need(n => VEC(n) && n.strokes.some(s => isOn(s) && s.width > 0), 'Sélectionne un objet avec un contour'); if (!ns.length) return;
+  const ids = [];
+  ns.forEach(n => {
+    const s = n.strokes.find(q => isOn(q) && q.width > 0); let U = null;
+    if (brushOf(s) && !banded(s)) { const parts = brushNodes(n, s); n.strokes = n.strokes.filter(q => q !== s); const o = parts.length === 1 ? parts[0] : mkGroup(parts, n.name + ' (pinceau)'); if (!parts.length) return; if (n.fills.some(isOn) || n.strokes.some(isOn)) replaceNode(n.id, n, o); else replaceNode(n.id, o); ids.push(o.id); return; }
+    if (banded(s)) U = toPaper(bandPath(geom(n), s)); else geom(n).forEach(sub => { const it = paperjsOffset.PaperOffset.offsetStroke(toPaperSub(sub), s.width / 2, { cap: s.cap === 'square' ? 'butt' : s.cap, join: s.join, insert: false }); U = U ? U.unite(it, { insert: false }) : it; });
+    const { width, align, cap, join, dash, wp, brush, ...paintOnly } = clone(s), o = mkPath(fromPaper(U), [paintOnly], [], n.name + ' (contour)');
+    n.strokes = n.strokes.filter(q => q !== s);
+    if (n.fills.some(isOn)) replaceNode(n.id, n, o); else replaceNode(n.id, o);
+    ids.push(o.id);
+  });
+  S.sel = new Set(ids); commit('Vectoriser le contour');
+}
+function offsetPath(d) {
+  const ns = need(VEC, 'Sélectionne un tracé fermé'); if (!ns.length) return;
+  const ids = [];
+  ns.forEach(n => {
+    const it = paperjsOffset.PaperOffset.offset(toPaper(geom(n), n.rule), d, { join: 'round', insert: false }), subs = fromPaper(it); if (!subs.length) return;
+    const o = mkPath(subs, clone(n.fills), clone(n.strokes), n.name + ' (décalé)'); d > 0 ? replaceNode(n.id, o, n) : replaceNode(n.id, n, o); ids.push(o.id);
+  });
+  if (!ids.length) return toast('Décalage trop grand pour cette forme');
+  S.sel = new Set(ids); commit('Décaler le tracé');
+}
+function simplify() {
+  const ns = need(n => n.type === 'path', 'Sélectionne un tracé'); if (!ns.length) return;
+  const count = () => ns.reduce((a, n) => a + n.subs.reduce((b, s) => b + s.pts.length, 0), 0), before = count();
+  ns.forEach(n => {
+    const b = bounds(n), tol = Math.max(b.w, b.h) / 300;
+    n.subs = n.subs.flatMap(s => { if (s.pts.length < 4) return [s]; const p = toPaperSub(s); p.flatten(tol / 4); p.simplify(tol ** 2); const r = fromPaper(p); return r[0] && r[0].pts.length < s.pts.length ? r : [s]; });
+  });
+  S.pts.clear(); const after = count(); if (after === before) return toast('Ce tracé est déjà au plus simple');
+  commit('Simplifier'); toast(`${before} points réduits à ${after}`);
+}
+function join() {
+  const ns = need(n => n.type === 'path', 'Sélectionne un ou deux tracés ouverts'); if (!ns.length) return;
+  const open = ns.flatMap(n => n.subs.filter(s => !s.closed && s.pts.length > 1).map(s => ({ n, s })));
+  if (!open.length) return toast('Ces tracés sont déjà fermés');
+  const fuse = s => { const a = s.pts[0], b = s.pts.at(-1); if (dist(a, b) < .5 && s.pts.length > 2) { a.ix = b.ix; a.iy = b.iy; s.pts.pop(); } s.closed = true; };
+  if (open.length === 1) fuse(open[0].s);
+  else {
+    const [A, B] = open, a = A.s, b = B.s, ends = [[a.pts.at(-1), b.pts[0], 0, 0], [a.pts.at(-1), b.pts.at(-1), 0, 1], [a.pts[0], b.pts[0], 1, 0], [a.pts[0], b.pts.at(-1), 1, 1]].sort((p, q) => dist(p[0], p[1]) - dist(q[0], q[1]))[0];
+    const after = beforeJoin(A.n, B.n, ends[2] ? { closed: false, pts: [...a.pts].reverse().map(p => ({ ...p, ix: p.ox, iy: p.oy, ox: p.ix, oy: p.iy })) } : a, ends[3] ? { closed: false, pts: [...b.pts].reverse().map(p => ({ ...p, ix: p.ox, iy: p.oy, ox: p.ix, oy: p.iy })) } : b, ends[2], ends[3]);
+    if (ends[2]) reverseSub(a); if (ends[3]) reverseSub(b);
+    const l = a.pts.at(-1), f = b.pts[0]; if (dist(l, f) < .5) { l.ox = f.ox; l.oy = f.oy; l.k = 'c'; b.pts.shift(); }
+    after?.(); a.pts.push(...b.pts); B.n.subs = B.n.subs.filter(s => s !== b); if (!B.n.subs.length) { replaceNode(B.n.id); S.sel.delete(B.n.id); }
+  }
+  S.pts.clear(); commit('Joindre');
+}
+const ptsSel = () => [...S.pts].map(ptOf).filter(Boolean);
+function setKinds(k) { const q = ptsSel(); if (!q.length) return toast('Sélectionne des points avec la sélection directe'); q.forEach(o => setKind(o.sub, o.i, k)); commit('Type de point'); }
+function average(axis) {
+  const q = ptsSel(); if (q.length < 2) return toast('Sélectionne au moins deux points');
+  for (const a of axis) { const m = q.reduce((s, o) => s + o.p[a], 0) / q.length; q.forEach(o => { o.p[a] = m; }); }
+  commit('Aligner les points');
+}
+function removeSel() {
+  if (S.pts.size) {
+    const q = ptsSel().sort((a, b) => b.i - a.i); q.forEach(o => removePoint(o.sub, o.i)); S.pts.clear();
+    new Set(q.map(o => o.node)).forEach(n => { n.subs = n.subs.filter(s => s.pts.length > 1); if (!n.subs.length) { replaceNode(n.id); S.sel.delete(n.id); } });
+    pen = null; commit('Supprimer des points'); return;
+  }
+  if (clearPixels()) return;
+  const ns = sels(); if (!ns.length) return;
+  ns.forEach(n => locate(n.id) && replaceNode(n.id)); prune(); S.sel.clear(); commit('Supprimer');
+}
+function prune(list = doc.nodes) { for (let i = list.length - 1; i >= 0; i--) if (list[i].children) { prune(list[i].children); if (!list[i].children.length) { if (S.scope === list[i].id) S.scope = null; list.splice(i, 1); } } }
+let clip = [], clipDefs = null; // les symboles et motifs copiés suivent dans un autre document
+function copy() { const s = selected(); if (!s.length) return false; clip = clone(s); clipDefs = clone({ symbols: doc.symbols || [], patterns: doc.patterns || [], brushes: doc.brushes || [] }); if (doc.edit) for (const k of ['symbols', 'patterns']) clipDefs[k] = clipDefs[k].filter(d => d.id !== doc.edit.id); return true; }
+function paste(inPlace) {
+  if (!clip.length) return; const c = freshAll(clone(clip));
+  for (const k of ['symbols', 'patterns', 'brushes']) (clipDefs?.[k] || []).forEach(d => { if (JSON.stringify(c).includes(d.id) || clipDefs.symbols.concat(clipDefs.patterns).some(o => o !== d && JSON.stringify([o.nodes, o.variants]).includes(d.id))) { doc[k] ||= []; if (!doc[k].some(o => o.id === d.id)) doc[k].push(clone(d)); } });
+  if (loops(c)) return toast('Un symbole ou un motif ne peut pas se contenir lui-même');
+  if (!inPlace) c.forEach(n => transform(n, mTrans(16, 16))); if (!inPlace) clip = clone(c);
+  scopeList().push(...c); S.sel = new Set(c.map(n => n.id)); S.pts.clear(); commit('Coller');
+}
+let lastDup = null;
+function duplicateSel(dx = 16, dy = 16, save = true) {
+  const ids = [];
+  sels().forEach(n => { const q = locate(n.id), c = freshIds(clone(n)); transform(c, mTrans(dx, dy)); q.list.splice(q.i + 1, 0, c); ids.push(c.id); });
+  if (!ids.length) return; S.sel = new Set(ids); if (save) commit('Dupliquer');
+}
+function arrange(dir) {
+  const ns = sels(); if (!ns.length) return;
+  (dir > 0 ? [...ns].reverse() : ns).forEach(n => {
+    const q = locate(n.id), max = q.list.length - 1, to = Math.abs(dir) === 2 ? (dir > 0 ? max : 0) : clamp(q.i + dir, 0, max);
+    q.list.splice(q.i, 1); q.list.splice(to, 0, n);
+  });
+  commit(dir > 0 ? 'Avancer' : 'Reculer');
+}
+// Alignement : sur la sélection, ou sur le plan de travail si un seul objet est choisi
+function align(axis, t) {
+  const ns = sels().filter(n => bounds(n)); if (!ns.length) return toast('Sélectionne des objets à aligner');
+  const D1 = axis === 'x' ? 'w' : 'h', all = unionBox(ns.map(bounds));
+  const c = { x: all.x + all.w / 2, y: all.y + all.h / 2 }, ref = ns.length > 1 ? all : (doc.boards.find(b => inBox(b, c)) || doc.boards[0]);
+  ns.forEach(n => { const b = bounds(n), d = ref[axis] + ref[D1] * t - (b[axis] + b[D1] * t); transform(n, axis === 'x' ? mTrans(d, 0) : mTrans(0, d)); });
+  commit('Aligner');
+}
+function distribute(axis) {
+  const D1 = axis === 'x' ? 'w' : 'h', q = sels().map(n => ({ n, b: bounds(n) })).filter(o => o.b).sort((a, b) => a.b[axis] - b.b[axis]);
+  if (q.length < 3) return toast('Sélectionne au moins trois objets');
+  const a = q[0].b, z = q.at(-1).b, gap = (z[axis] + z[D1] - a[axis] - q.reduce((s, o) => s + o.b[D1], 0)) / (q.length - 1); let at = a[axis];
+  q.forEach(o => { const d = at - o.b[axis]; transform(o.n, axis === 'x' ? mTrans(d, 0) : mTrans(0, d)); at += o.b[D1] + gap; }); commit('Répartir');
+}
+function flip(axis) {
+  const f = unionBox(sels().map(bounds)); if (!f) return; const c = { x: f.x + f.w / 2, y: f.y + f.h / 2 };
+  sels().forEach(n => transform(n, axis === 'x' ? mScale(-1, 1, c) : mScale(1, -1, c))); commit('Symétrie');
+}
+function repeat(mode) {
+  let ns = sels().filter(n => n.type !== 'adjust'); if (!ns.length) return toast('Sélectionne un objet à répéter');
+  let g = ns.length === 1 && ns[0].type === 'group' && !ns[0].clip ? ns[0] : null;
+  if (!g) { g = mkGroup([], ''); const at = lift(ns); g.children = ns; at.insert(g); }
+  delete g.rep; const b = bounds(g), cx = b.x + b.w / 2, cy = b.y + b.h / 2;
+  g.rep = mode === 'radial' ? { mode, n: 8, cx, cy: b.y + b.h * 1.5 } : mode === 'mirror' ? { mode, angle: 90, cx: b.x + b.w * 1.1, cy } : { mode, n: 4, rows: 3, dx: b.w * 1.2, dy: b.h * 1.2, stagger: false, cx, cy };
+  g.name = { radial: 'Répétition radiale', mirror: 'Symétrie vivante', grid: 'Répétition en grille' }[mode]; S.sel = new Set([g.id]); setTool('select'); commit(g.name);
+}
+function textOnPath() {
+  const s = sels(), t = s.find(n => n.type === 'text'), p = s.find(VEC);
+  if (t?.onPath && !p) { const b = textBounds(t); if (b) t.m = mTrans(b.x, b.y + b.h); t.onPath = null; commit('Détacher du tracé'); return; }
+  if (!t || !p) return toast('Sélectionne un texte et un tracé'); t.onPath = p.id; t.po = t.align === 'center' ? 50 : 0; t.flip = false; S.sel = new Set([t.id]); commit('Texte sur tracé');
+}
+function addAdjust() { const n = { ...base('adjust', 'Réglage'), adj: { ...ADJ0 } }, s = sels().at(-1), q = s && locate(s.id); q ? q.list.splice(q.i + 1, 0, n) : addNode(n); if (doc.sel) { giveMask(n); doc.sel = null; } S.sel = new Set([n.id]); commit('Calque de réglage'); }
+function rasterize() {
+  const ns = sels().filter(n => n.type !== 'adjust'); if (!ns.length) return toast('Sélectionne des objets à pixelliser');
+  const pad = Math.max(2, ...leaves(ns.flatMap(n => n.type === 'symbol' ? expand(n) : [n])).flatMap(n => [...(n.strokes || []).map(s => strokeMax(s) * 2), ...(n.fx || []).map(f => 2 * f.blur + Math.abs(f.dx || 0) + Math.abs(f.dy || 0))])), b0 = unionBox(ns.map(bounds));
+  const b = { x: Math.floor(b0.x - pad), y: Math.floor(b0.y - pad), w: Math.ceil(b0.w + 2 * pad), h: Math.ceil(b0.h + 2 * pad) }, k = Math.min(2, 4096 / Math.max(b.w, b.h)), c = document.createElement('canvas');
+  c.width = Math.round(b.w * k); c.height = Math.round(b.h * k); drawDoc(c.getContext('2d'), [k, 0, 0, k, -b.x * k, -b.y * k], { bg: false, nodes: ns });
+  const n = mkPixel(addBitmap(c), b.w, b.h, mTrans(b.x, b.y), ns.length === 1 ? ns[0].name : 'Pixellisé'), at = lift(ns); at.insert(n); S.sel = new Set([n.id]); commit('Pixelliser');
+}
+function nudge(dx, dy) {
+  if (S.pts.size) { ptsSel().forEach(o => { o.p.x += dx; o.p.y += dy; }); editable().forEach(n => n.subs.forEach(autoSmooth)); commit('Déplacer des points', 'nudge'); return; }
+  const s = sels(); if (!s.length) return; s.forEach(n => transform(n, mTrans(dx, dy))); commit('Déplacer', 'nudge');
+}
+function selectSame(what) {
+  const s = selected()[0]; if (!s?.fills) return toast('Sélectionne un objet de référence'); const k = n => JSON.stringify((n[what] || []).filter(isOn).map(f => f.type === 'solid' ? col(f.color) : f.type === 'pattern' ? f.ref : f.stops)), r = k(s);
+  setSel(leaves(doc.nodes).filter(n => n.fills && !n.locked && k(n) === r).map(n => n.id));
+}
+const ask = (label, val, fn) => { const d = $('#demande'); d.querySelector('label span').textContent = label; const i = d.querySelector('input'); i.value = val; d.onclose = () => { if (d.returnValue === 'ok') { const v = calc(i.value, val); if (v !== null) fn(v); } }; d.returnValue = ''; d.showModal(); i.select(); };
+
+const C = (id, label, run, key = '') => ({ id, label, run, key });
+const CMD = [
+  C('new', 'Nouveau document', () => $('#nouveau').showModal()),
+  C('open', 'Ouvrir ou importer…', () => $('#fichier').click(), 'ctrl+o'),
+  C('prev', 'Rouvrir le document précédent', () => reopenPrevious()),
+  C('save', 'Enregistrer le fichier', () => saveFile(), 'ctrl+s'),
+  C('export', 'Exporter…', () => openExport(), 'ctrl+shift+e'),
+  C('print', 'Imprimer ou PDF…', () => printPdf(), 'ctrl+p'),
+  C('undo', 'Annuler', undo, 'ctrl+z'), C('redo', 'Rétablir', redo, 'ctrl+shift+z'),
+  C('cut', 'Couper', () => { if (copy()) removeSel(); }, 'ctrl+x'), C('copy', 'Copier', copy, 'ctrl+c'),
+  C('paste', 'Coller', () => paste(), 'ctrl+v'), C('pastein', 'Coller sur place', () => paste(true), 'ctrl+shift+v'),
+  C('dup', 'Dupliquer', () => duplicateSel(), 'ctrl+d'), C('del', 'Supprimer', removeSel, 'delete'),
+  C('all', 'Tout sélectionner', () => { if (S.tool === 'direct' && editable().length) { editable().forEach(n => n.subs.forEach((s, si) => s.pts.forEach((_, i) => S.pts.add(pid(n, si, i))))); refresh(); } else setSel(scopeList().filter(n => !n.locked && !n.hidden).map(n => n.id)); }, 'ctrl+a'),
+  C('samefill', 'Sélectionner le même remplissage', () => selectSame('fills')), C('samestroke', 'Sélectionner le même contour', () => selectSame('strokes')),
+  C('group', 'Grouper', () => group(), 'ctrl+g'), C('ungroup', 'Dégrouper', ungroup, 'ctrl+shift+g'),
+  C('clip', 'Créer un masque d’écrêtage', () => group(true), 'ctrl+7'),
+  C('front', 'Premier plan', () => arrange(2), 'ctrl+shift+]'), C('fwd', 'Avancer', () => arrange(1), 'ctrl+]'), C('bwd', 'Reculer', () => arrange(-1), 'ctrl+['), C('back', 'Arrière-plan', () => arrange(-2), 'ctrl+shift+['),
+  C('union', 'Union', () => boolean('union')), C('subtract', 'Soustraction', () => boolean('subtract')), C('intersect', 'Intersection', () => boolean('intersect')), C('exclude', 'Exclusion', () => boolean('exclude')),
+  C('flatten', 'Convertir en tracé', flatten), C('outline', 'Vectoriser le contour', outlineStroke), C('offset', 'Décaler le tracé…', () => ask('Distance (négative vers l’intérieur)', 10, offsetPath)),
+  C('simplify', 'Simplifier', simplify), C('join', 'Joindre', join, 'ctrl+j'),
+  C('reverse', 'Inverser le sens', () => { const n = need(q => q.type === 'path', 'Sélectionne un tracé'); if (n.length) { n.forEach(q => { q.subs.forEach(reverseSub); flipStrokes(q); }); commit('Inverser le sens'); } }),
+  C('fliph', 'Symétrie horizontale', () => flip('x')), C('flipv', 'Symétrie verticale', () => flip('y')),
+  C('radial', 'Répétition radiale', () => repeat('radial')), C('mirror', 'Symétrie vivante', () => repeat('mirror')), C('grid', 'Répétition en grille', () => repeat('grid')),
+  C('textpath', 'Texte sur tracé (ou détacher)', textOnPath),
+  C('newpixel', 'Nouveau calque pixel', () => { const n = newPixelLayer(); S.sel = new Set([n.id]); commit('Nouveau calque pixel'); }, 'ctrl+shift+n'),
+  C('adjust', 'Nouveau calque de réglage', addAdjust), C('raster', 'Pixelliser', rasterize),
+  C('zoomin', 'Zoom avant', () => zoomAt(1.25), 'ctrl++'), C('zoomout', 'Zoom arrière', () => zoomAt(.8), 'ctrl+-'), C('fit', 'Voir tout', fitAll, 'ctrl+0'), C('z100', 'Taille réelle', () => zoomAt(1 / S.view.z), 'ctrl+1'),
+  C('fitsel', 'Zoom sur la sélection', () => fitBox(unionBox(selected().map(bounds))), 'ctrl+2'),
+  C('wire', 'Vue filaire', () => { S.outline = !S.outline; refresh(); }, 'ctrl+y'), C('snap', 'Magnétisme', () => { S.snap = !S.snap; toast(S.snap ? 'Magnétisme activé' : 'Magnétisme désactivé'); refresh(); }, 'ctrl+shift+;'),
+  C('rulers', 'Règles', () => { S.rulers = !S.rulers; refresh(); }, 'ctrl+r'), C('noguides', 'Effacer les repères', () => { doc.guides = []; commit('Effacer les repères'); }),
+  C('theme', 'Thème clair ou sombre', () => { const t = document.documentElement, d = t.dataset.theme === 'sombre' ? 'clair' : 'sombre'; t.dataset.theme = d; localStorage.setItem('tangente-theme', d); refresh(); }),
+  C('hist', 'Afficher l’historique', () => { document.body.classList.toggle('sans-histo'); refresh(); }, 'ctrl+h'),
+  C('palette', 'Chercher une commande…', () => openPalette(), 'ctrl+k'),
+];
+const cmd = id => CMD.find(c => c.id === id);
+const MENUS = {
+  Fichier: ['new', 'open', 'prev', 'save', '-', 'export', 'print'],
+  Édition: ['undo', 'redo', '-', 'cut', 'copy', 'paste', 'pastein', 'dup', 'del', '-', 'all', 'samefill', 'samestroke'],
+  Objet: ['group', 'ungroup', 'clip', '-', 'symbol', 'symedit', 'symdetach', 'pattern', 'editdone', '-', 'brushart', 'brushpat', 'brushsca', '-', 'front', 'fwd', 'bwd', 'back', '-', 'fliph', 'flipv', '-', 'radial', 'mirror', 'grid', '-', 'textpath', 'outtext', 'outkeep', 'raster'],
+  Tracé: ['union', 'subtract', 'intersect', 'exclude', '-', 'flatten', 'outline', 'offset', '-', 'simplify', 'join', 'reverse', '-', 'lpeapply'],
+  Calque: ['newpixel', 'adjust', '-', 'mask', 'maskinv', 'masksel', 'maskapply', 'maskdel', '-', 'pcopy', 'pcut'],
+  Sélection: ['pall', 'pnone', 'pinv', '-', 'pgrow', 'pshrink', 'pfeather', 'psmooth', '-', 'player', 'pquick', 'ppath', '-', 'pfill', 'pcopy', 'pcut', 'mask'],
+  Affichage: ['zoomin', 'zoomout', 'fit', 'z100', 'fitsel', '-', 'wire', 'snap', 'rulers', 'noguides', '-', 'theme', 'hist', 'palette'],
+};
+const CONTEXT = ['cut', 'copy', 'paste', 'dup', 'del', '-', 'group', 'ungroup', 'clip', 'symbol', 'pattern', '-', 'front', 'back', '-', 'flatten', 'simplify', 'raster'];
+
+// ---------- Clavier ----------
+const typing = e => /^(INPUT|TEXTAREA|SELECT)$/.test(e.target.tagName) && e.target.type !== 'range' && e.target.type !== 'checkbox';
+addEventListener('keydown', e => {
+  if (document.querySelector('dialog[open]')) return;
+  const ctrl = e.ctrlKey || e.metaKey, k = e.key.toLowerCase();
+  if (typing(e) && !(ctrl && ['s', 'k', 'o'].includes(k))) return;
+  if (k === 'alt') e.preventDefault();
+  if (k === ' ' && !/^(BUTTON|SUMMARY)$/.test(e.target.tagName)) { e.preventDefault(); if (!keys.space) { keys.space = true; if (!D) dessus.style.cursor = 'grab'; } return; }
+  if (k === 'escape') { if (closePops()) return; if (D) { cancelDrag(); return; } if (pen) { endPen(); return; } if (S.pts.size) { S.pts.clear(); refresh(); return; } if (S.scope) { const g = S.scope; S.scope = locate(g)?.parent?.id || null; setSel([g]); return; } if (S.tool !== 'select') setTool('select'); else if (!S.sel.size && doc.edit) exitEdit(); else setSel([]); return; }
+  if (k === 'enter' && pen) { endPen(); return; }
+  if (k === 'enter' && e.target === document.body) { const n = selected()[0]; if (n?.type === 'text') editText(n); return; }
+  if (k === 'backspace' && penSub()) { e.preventDefault(); const s = penSub(); s.pts.pop(); if (!s.pts.length) { removeEmpty(); } else autoSmooth(s); S.pts.clear(); commit('Retirer le dernier point'); return; }
+  if (/^arrow/.test(k)) { if (e.target.getAttribute?.('role') === 'slider' || e.target.type === 'range') return; e.preventDefault(); const d = e.shiftKey ? 10 : 1; nudge(k === 'arrowleft' ? -d : k === 'arrowright' ? d : 0, k === 'arrowup' ? -d : k === 'arrowdown' ? d : 0); return; }
+  if (ctrl && k === 'v' && !e.shiftKey) return; // géré par l'événement « paste »
+  const combo = (ctrl ? 'ctrl+' : '') + (e.shiftKey && !'[]{}+;.'.includes(k) ? 'shift+' : e.shiftKey && '{}[];.'.includes(k) ? 'shift+' : '') + ({ backspace: 'delete', '{': '[', '}': ']', '=': '+', '.': ';' }[k] || k);
+  const c = CMD.find(q => q.key === combo) || (combo === 'ctrl+shift++' ? cmd('zoomin') : null);
+  if (c) { e.preventDefault(); c.run(); return; }
+  if (ctrl || e.altKey) return;
+  if ((k === '[' || k === ']') && tools[S.tool].px) { S.brush.size = clamp(Math.round(S.brush.size * (k === '[' ? .85 : 1.18)) + (k === ']' ? 1 : 0), 1, 600); refresh(); return; }
+  if (/^[0-9]$/.test(k) && S.sel.size) { const v = k === '0' ? 1 : +k / 10; sels().forEach(n => { n.opacity = v; }); commit('Opacité', 'op'); return; }
+  const t = (e.shiftKey && Object.keys(tools).find(q => tools[q].key === 'shift+' + k)) || Object.keys(tools).find(q => tools[q].key === k); if (t) { e.preventDefault(); setTool(t); }
+});
+const removeEmpty = () => { const q = locate(pen.id); q.list.splice(q.i, 1); S.sel.clear(); pen = null; };
+addEventListener('keyup', e => { if (e.key === ' ') { keys.space = false; if (!panning) dessus.style.cursor = tools[S.tool].cursor; } });
+addEventListener('blur', () => { keys.space = false; });
+addEventListener('paste', e => { if (typing(e)) return; const f = [...(e.clipboardData?.files || [])]; if (f.length) { e.preventDefault(); f.forEach(importFile); } else paste(); });

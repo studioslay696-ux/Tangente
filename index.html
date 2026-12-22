@@ -1,0 +1,110 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Tangente, studio vecteur et pixel</title>
+<meta name="description" content="Un studio graphique dans le navigateur : dessin vectoriel, calques pixel et historique ramifié dans un seul document.">
+<meta name="theme-color" content="#1C3F8F">
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Ccircle cx='12' cy='13' r='11' fill='%231C3F8F'/%3E%3Ccircle cx='25' cy='24' r='6' fill='%23DB3A2B'/%3E%3C/svg%3E">
+<link rel="stylesheet" href="css/style.css">
+<script>document.documentElement.dataset.theme = localStorage.getItem('tangente-theme') || 'clair';</script>
+</head>
+<body>
+
+<header id="barre">
+  <svg class="logo" viewBox="0 0 32 32" aria-hidden="true"><circle cx="12" cy="13" r="11"/><circle cx="25" cy="24" r="6"/></svg>
+  <h1>Tangente</h1>
+  <nav id="menus" aria-label="Menus"></nav>
+  <button id="menu-mobile" class="btn">Menu</button>
+  <div class="titre"><input id="nom" aria-label="Nom du document" spellcheck="false"><span id="etat" role="status"></span></div>
+  <div class="droite">
+    <button class="ico" data-cmd="undo"></button><button class="ico" data-cmd="redo"></button>
+    <button id="zoom" class="btn" title="Voir tout (Ctrl+0)"></button>
+    <button id="tiroir" class="btn" aria-expanded="false">Réglages</button>
+    <button class="btn plein" data-cmd="export">Exporter</button>
+  </div>
+</header>
+
+<div id="outils" role="toolbar" aria-label="Outils" aria-orientation="vertical"></div>
+
+<main>
+  <div id="options" aria-label="Options de l’outil"></div>
+  <div id="scene">
+    <canvas id="vue" role="img" aria-label="Zone de dessin"></canvas>
+    <canvas id="dessus"></canvas>
+    <p id="aide"></p><p id="pos" aria-hidden="true"></p>
+  </div>
+  <section id="histo" aria-label="Historique ramifié">
+    <div class="tete"><h2>Historique</h2><p id="histo-info"></p><button class="ico" id="epingle"></button><button class="ico" data-cmd="hist"></button></div>
+    <div id="arbre"></div>
+  </section>
+</main>
+
+<aside id="cote">
+  <div id="inspecteur"></div>
+  <section id="calques" aria-label="Calques">
+    <div class="tete"><h2>Calques</h2><input type="search" id="filtre" placeholder="Filtrer" aria-label="Filtrer les calques"></div>
+    <ul id="liste"></ul>
+    <div class="pied"><button class="ico" data-cmd="newpixel"></button><button class="ico" data-cmd="adjust"></button><button class="ico" data-cmd="group"></button><button class="ico" data-cmd="clip"></button><button class="ico" data-cmd="mask"></button><button class="ico" data-cmd="del"></button></div>
+  </section>
+</aside>
+
+<div id="toast" role="status" aria-live="polite"></div>
+<input type="file" id="fichier" hidden multiple accept=".tangente,.json,.psd,.psb,.svg,image/*">
+
+<dialog id="nouveau" aria-labelledby="t-new">
+  <form method="dialog">
+    <h2 id="t-new">Nouveau document</h2>
+    <div class="formats"></div>
+    <div class="duo"><label>Largeur <input name="w" inputmode="numeric" value="1200"></label><label>Hauteur <input name="h" inputmode="numeric" value="800"></label></div>
+    <p class="note">Le document ouvert sera remplacé. Tu pourras le retrouver avec Fichier, Rouvrir le document précédent.</p>
+    <div class="actions"><button class="btn" value="annuler" formnovalidate>Annuler</button><button class="btn" type="button" id="revoir-demo">Ouvrir l’affiche d’exemple</button><button class="btn plein" value="ok">Créer</button></div>
+  </form>
+</dialog>
+
+<dialog id="export" aria-labelledby="t-exp">
+  <form method="dialog">
+    <h2 id="t-exp">Exporter</h2>
+    <div class="exp">
+      <div class="apercu"></div>
+      <div class="reglages">
+        <label>Plan de travail <select name="plan"></select></label>
+        <fieldset class="seg"><legend>Format</legend>
+          <label><input type="radio" name="fmt" value="png" checked><span>PNG</span></label><label><input type="radio" name="fmt" value="svg"><span>SVG</span></label><label><input type="radio" name="fmt" value="jpeg"><span>JPEG</span></label><label><input type="radio" name="fmt" value="webp"><span>WebP</span></label><label><input type="radio" name="fmt" value="avif"><span>AVIF</span></label>
+        </fieldset>
+        <label class="f-scale">Échelle <select name="scale"><option value="0.5">0,5×</option><option value="1">1×</option><option value="2" selected>2×</option><option value="3">3×</option><option value="4">4×</option></select></label>
+        <label class="f-q">Qualité <output>90</output><input type="range" name="q" min="10" max="100" value="90"></label>
+        <label class="case"><input type="checkbox" name="bg" checked> Inclure le fond</label>
+        <p class="poids"></p>
+      </div>
+    </div>
+    <div class="actions"><button class="btn" value="annuler">Annuler</button><button class="btn plein" value="ok">Exporter</button></div>
+  </form>
+</dialog>
+
+<dialog id="demande"><form method="dialog"><label><span></span><input autocomplete="off"></label><div class="actions"><button class="btn" value="annuler" type="submit" formnovalidate>Annuler</button><button class="btn plein" value="ok" id="demande-ok">Appliquer</button></div></form></dialog>
+<dialog id="palette" aria-label="Chercher une commande"><input placeholder="Chercher un outil ou une commande" aria-label="Commande" autocomplete="off" role="combobox" aria-expanded="true" aria-controls="res"><ul id="res" role="listbox"></ul></dialog>
+
+<script src="vendor/paper-core.min.js"></script>
+<script src="vendor/paperjs-offset.min.js"></script>
+<script src="js/geom.js"></script>
+<script src="js/doc.js"></script>
+<script src="js/render.js"></script>
+<script src="js/tools.js"></script>
+<script src="js/ops.js"></script>
+<script src="js/pixel.js"></script>
+<script src="js/retouch.js"></script>
+<script src="js/symbols.js"></script>
+<script src="js/variants.js"></script>
+<script src="js/width.js"></script>
+<script src="js/brush.js"></script>
+<script src="js/erase.js"></script>
+<script src="js/lpe.js"></script>
+<script src="js/cons.js"></script>
+<script src="js/psd.js"></script>
+<script src="js/ui.js"></script>
+<script src="js/export.js"></script>
+<script src="js/main.js"></script>
+</body>
+</html>

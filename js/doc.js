@@ -1,0 +1,339 @@
+// Document, arbre d'objets, historique ramifié, enregistrement automatique.
+'use strict';
+
+const uid = () => Math.random().toString(36).slice(2, 9);
+const clone = o => structuredClone(o);
+
+// État de l'application (hors document)
+const S = {
+  tool: 'select', sel: new Set(), pts: new Set(), scope: null,
+  view: { z: 1, x: 0, y: 0 }, outline: false, snap: true, rulers: true,
+  fill: { type: 'solid', color: '#2B5FB3', opacity: 1, on: true },
+  stroke: { type: 'solid', color: '#17242E', opacity: 1, on: true, width: 2, align: 'center', cap: 'round', join: 'round', dash: [] },
+  brush: { size: 32, hard: 0.8, opacity: 1, flow: 1, smooth: 0.4, color: '#D23B2A' },
+  shape: { sides: 6, points: 5, inner: 0.45, radius: 0 },
+};
+let doc = null;
+let hist = null;
+const bitmaps = new Map(); // id -> { canvas, blob, used }
+
+const newDoc = (w = 1200, h = 800, name = 'Sans titre') => ({
+  name, boards: [{ id: uid(), name: 'Plan 1', x: 0, y: 0, w, h, bg: '#FFFFFF' }],
+  nodes: [], swatches: [], guides: [],
+});
+
+// ---------- Objets ----------
+const base = (type, name) => ({ id: uid(), type, name, opacity: 1, blend: 'normal', fx: [] });
+const mkPath = (subs, fills = [], strokes = [], name = 'Tracé') => ({ ...base('path', name), subs, rule: 'nonzero', fills, strokes });
+const SHAPE_NAMES = { rect: 'Rectangle', ellipse: 'Ellipse', polygon: 'Polygone', star: 'Étoile' };
+const mkShape = (kind, x, y, w, h, extra = {}) => ({
+  ...base('shape', SHAPE_NAMES[kind]),
+  kind, w, h, r: 0, sides: 6, inner: 0.45, m: mTrans(x, y), fills: [], strokes: [], ...extra,
+});
+const mkText = (x, y, text, extra = {}) => ({
+  ...base('text', 'Texte'), text, m: mTrans(x, y), font: 'Bricolage Grotesque', size: 48, weight: 400, italic: false,
+  lh: 1.2, track: 0, align: 'left', bw: null, fills: [{ type: 'solid', color: '#17242E', opacity: 1, on: true }], strokes: [], ...extra,
+});
+const mkGroup = (children, name = 'Groupe') => ({ ...base('group', name), children });
+const mkPixel = (bmp, w, h, m, name = 'Calque pixel') => ({ ...base('pixel', name), bmp, w, h, m, adj: {} });
+const ADJ0 = { brightness: 100, contrast: 100, saturate: 100, hue: 0, sepia: 0, grayscale: 0, invert: 0 };
+
+const kids = n => n.children || [];
+function locate(id, list = doc.nodes, parent = null) {
+  for (let i = 0; i < list.length; i++) {
+    if (list[i].id === id) return { node: list[i], list, i, parent };
+    if (list[i].children) { const r = locate(id, list[i].children, list[i]); if (r) return r; }
+  }
+  return null;
+}
+const nodeOf = id => locate(id)?.node || null;
+const eachNode = (fn, list = doc.nodes, depth = 0) => list.forEach(n => { fn(n, depth); if (n.children) eachNode(fn, n.children, depth + 1); });
+const scopeList = () => (S.scope && nodeOf(S.scope)?.children) || doc.nodes;
+// Sélection dans l'ordre d'empilement (bas vers haut)
+const selected = () => { const o = []; if (S.sel.size) eachNode(n => { if (S.sel.has(n.id)) o.push(n); }); return o; };
+const leaves = (ns, o = []) => { ns.forEach(n => n.children ? leaves(n.children, o) : o.push(n)); return o; };
+const freshIds = n => { n.id = uid(); kids(n).forEach(freshIds); return n; };
+const isGrad = p => p.type === 'linear' || p.type === 'radial' || p.type === 'conic';
+const paintHex = p => !p ? '#17242E' : isGrad(p) ? col(p.stops[0].c) : p.color ? col(p.color) : '#17242E'; // une couleur unie représentative
+const isPixel = n => n.type === 'pixel' || n.type === 'adjust';
+
+// ---------- Géométrie d'un objet, en coordonnées du document ----------
+const boolCache = new Map();
+function geom(n) { const g = baseGeom(n); return n.lpe?.length && VEC(n) ? lpeApply(n, g) : g; }
+function baseGeom(n) {
+  switch (n.type) {
+    case 'path': return n.subs.map(roundCorners);
+    case 'shape': return mapSubs(shapeSubs(n).map(roundCorners), n.m);
+    case 'pixel': return mapSubs(shapeSubs({ kind: 'rect', w: n.w, h: n.h }), n.m);
+    case 'bool': {
+      const parts = n.children.filter(c => !c.hidden).map(c => ({ subs: geom(c), rule: c.rule || 'nonzero' }));
+      const key = n.op + JSON.stringify(parts), hit = boolCache.get(n.id);
+      if (hit?.key === key) return hit.subs;
+      const subs = boolSubs(parts, n.op);
+      boolCache.set(n.id, { key, subs });
+      return subs;
+    }
+    case 'group': return n.children.flatMap(geom);
+    case 'symbol': return symGeom(n);
+    default: return [];
+  }
+}
+// Transformations des copies d'une répétition vivante
+function repMats(n) {
+  const r = n.rep;
+  if (!r) return [ID];
+  const c = { x: r.cx, y: r.cy };
+  if (r.mode === 'radial') return Array.from({ length: r.n }, (_, i) => mRot(360 / r.n * i, c));
+  if (r.mode === 'mirror') return [ID, mMirror(r.angle, c)];
+  const o = [];
+  for (let j = 0; j < r.rows; j++) for (let i = 0; i < r.n; i++) o.push(mTrans(i * r.dx + (r.stagger && j % 2 ? r.dx / 2 : 0), j * r.dy));
+  return o;
+}
+function bounds(n) {
+  if (n.type === 'group') {
+    const b = unionBox((n.clip ? n.children.slice(-1) : n.children).filter(c => !c.hidden).map(bounds));
+    return n.rep && b ? unionBox(repMats(n).map(M => mapBox(b, M))) : b;
+  }
+  if (n.type === 'text') return textBounds(n);
+  if (n.type === 'symbol') return mapBox(symBox(n), n.m);
+  if (n.type === 'adjust') return null;
+  return subsBounds(geom(n));
+}
+
+// Applique une transformation à un objet. L'épaisseur des contours ne change pas.
+function transform(n, T) {
+  const after = keepPattern(n, T); moveNode(n, T); after?.(); if (T[0] * T[3] - T[1] * T[2] < 0) swapSides(n); // un miroir échange les deux côtés du contour
+}
+function moveNode(n, T) {
+  if (n.mask && !n.onPath) n.mask.m = mul(T, n.mask.m); // le masque suit son objet
+  if (n.children) {
+    n.children.forEach(c => transform(c, T));
+    if (n.rep) {
+      const c = app(T, { x: n.rep.cx, y: n.rep.cy }); n.rep.cx = c.x; n.rep.cy = c.y;
+      if (n.rep.mode === 'grid') { n.rep.dx *= Math.hypot(T[0], T[1]); n.rep.dy *= Math.hypot(T[2], T[3]); }
+      if (n.rep.mode === 'mirror') n.rep.angle += Math.atan2(T[1], T[0]) * 180 / Math.PI;
+    }
+    return;
+  }
+  if (n.type === 'path') { n.subs = mapSubs(n.subs, T); return; }
+  if (!n.m || (n.type === 'text' && n.onPath)) return;
+  n.m = mul(T, n.m);
+  const [a, b, c, d, e, f] = n.m, sx = Math.hypot(a, b), sy = Math.hypot(c, d);
+  if (sx < 1e-6 || sy < 1e-6 || Math.abs(a * c + b * d) > 1e-6 * sx * sy) return; // biais : on garde la matrice
+  if (n.type === 'shape') { n.w *= sx; n.h *= sy; n.m = [a / sx, b / sx, c / sy, d / sy, e, f]; }
+  if (n.type === 'text' && Math.abs(sx - sy) < 1e-6 * sx) {
+    n.size *= sx; if (n.bw) n.bw *= sx;
+    n.m = [a / sx, b / sx, c / sx, d / sx, e, f];
+  }
+}
+const angleOf = n => n.m ? Math.atan2(n.m[1], n.m[0]) * 180 / Math.PI : 0;
+
+// ---------- Texte ----------
+const mctx = document.createElement('canvas').getContext('2d');
+const fontOf = n => `${n.italic ? 'italic ' : ''}${n.weight} ${n.size}px "${n.font}", sans-serif`;
+function setFont(ctx, n) {
+  ctx.font = fontOf(n); ctx.textBaseline = 'alphabetic'; ctx.textAlign = 'left';
+  if ('letterSpacing' in ctx) ctx.letterSpacing = (n.track / 1000 * n.size) + 'px';
+}
+function textLines(n) {
+  setFont(mctx, n);
+  const out = [];
+  for (const raw of n.text.split('\n')) {
+    if (!n.bw) { out.push(raw); continue; }
+    let line = '';
+    for (const word of raw.split(/(?<= )/)) {
+      if (line && mctx.measureText((line + word).trimEnd()).width > n.bw) { out.push(line.trimEnd()); line = word; } else line += word;
+    }
+    out.push(line);
+  }
+  return out.map(t => ({ t, w: mctx.measureText(t).width }));
+}
+function textBox(n, lines = textLines(n)) {
+  const w = n.bw || Math.max(1, ...lines.map(l => l.w));
+  const x = n.bw ? 0 : n.align === 'center' ? -w / 2 : n.align === 'right' ? -w : 0;
+  return { x, y: -n.size * 0.92, w, h: n.size * (0.92 + 0.26 + (lines.length - 1) * n.lh) };
+}
+const lineX = (n, l) => { const W = n.bw || 0; return n.align === 'center' ? (W - l.w) / 2 : n.align === 'right' ? W - l.w : 0; };
+function textBounds(n) {
+  if (n.onPath) {
+    const g = glyphsOnPath(n);
+    if (g) return g.length ? unionBox(g.map(q => mapBox({ x: -q.w / 2, y: -n.size * 0.8, w: q.w, h: n.size }, q.m))) : null;
+  }
+  return mapBox(textBox(n), n.m);
+}
+// Position de chaque lettre le long du tracé porteur
+function glyphsOnPath(n) {
+  const host = anyNode(n.onPath), subs = host && geom(host);
+  if (!subs?.length) return null;
+  const p = toPaperSub(subs[0]), L = p.length, out = [];
+  setFont(mctx, n);
+  const t = n.text.replace(/\n/g, ' '), total = mctx.measureText(t).width;
+  let start = (n.po || 0) / 100 * L;
+  if (n.align === 'center') start -= total / 2; else if (n.align === 'right') start -= total;
+  for (let i = 0; i < t.length; i++) {
+    const a = mctx.measureText(t.slice(0, i)).width, w = mctx.measureText(t.slice(0, i + 1)).width - a;
+    let at = start + a + w / 2;
+    if (p.closed) at = ((at % L) + L) % L;
+    if (at < 0 || at > L) continue;
+    if (n.flip) at = L - at;
+    const q = p.getPointAt(at), tg = p.getTangentAt(at);
+    if (!q || !tg) continue;
+    out.push({ c: t[i], w, m: mul(mTrans(q.x, q.y), mRot(tg.angle + (n.flip ? 180 : 0))) });
+  }
+  return out;
+}
+
+// ---------- Couleurs ----------
+// '@id' désigne une nuance globale : la modifier met à jour tous les objets qui l'utilisent
+const col = c => {
+  const h = c?.[0] === '@' ? doc.swatches.find(s => s.id === c.slice(1))?.c : c;
+  return /^#[0-9a-f]{6}$/i.test(h) ? h : '#000000';
+};
+const hexRgb = h => [1, 3, 5].map(i => parseInt(h.slice(i, i + 2), 16));
+const rgbHex = a => '#' + a.map(v => clamp(Math.round(v), 0, 255).toString(16).padStart(2, '0')).join('').toUpperCase();
+const rgba = (h, o = 1) => { const [r, g, b] = hexRgb(h); return `rgba(${r},${g},${b},${o})`; };
+const toLin = v => (v /= 255) <= 0.04045 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4;
+const toGam = v => 255 * (v <= 0.0031308 ? 12.92 * v : 1.055 * Math.max(v, 0) ** (1 / 2.4) - 0.055);
+function toOk(h) {
+  const [r, g, b] = hexRgb(h).map(toLin);
+  const l = Math.cbrt(0.4122214708 * r + 0.5363325363 * g + 0.0514459929 * b), m = Math.cbrt(0.2119034982 * r + 0.6806995451 * g + 0.1073969566 * b), s = Math.cbrt(0.0883024619 * r + 0.2817188376 * g + 0.6299787005 * b);
+  return [0.2104542553 * l + 0.793617785 * m - 0.0040720468 * s, 1.9779984951 * l - 2.428592205 * m + 0.4505937099 * s, 0.0259040371 * l + 0.7827717662 * m - 0.808675766 * s];
+}
+function fromOk([L, a, b]) {
+  const l = (L + 0.3963377774 * a + 0.2158037573 * b) ** 3, m = (L - 0.1055613458 * a - 0.0638541728 * b) ** 3, s = (L - 0.0894841775 * a - 1.291485548 * b) ** 3;
+  return rgbHex([4.0767416621 * l - 3.3077115913 * m + 0.2309699292 * s, -1.2684380046 * l + 2.6097574011 * m - 0.3413193965 * s, -0.0041960863 * l - 0.7034186147 * m + 1.707614701 * s].map(toGam));
+}
+// Interpolation OKLab : pas de gris au milieu d'un dégradé
+function gradStops(p) {
+  const st = [...p.stops].sort((a, b) => a.o - b.o), out = [];
+  st.forEach((s, i) => {
+    out.push([s.o, col(s.c), s.a ?? 1]);
+    const n = st[i + 1];
+    if (!n || n.o - s.o < 1e-3) return;
+    const A = toOk(col(s.c)), B = toOk(col(n.c));
+    for (let k = 1; k < 8; k++) { const t = k / 8; out.push([lerp(s.o, n.o, t), fromOk(A.map((v, j) => lerp(v, B[j], t))), lerp(s.a ?? 1, n.a ?? 1, t)]); }
+  });
+  return out;
+}
+
+// ---------- Historique ramifié ----------
+// Revenir en arrière puis modifier ouvre une branche ; aucune suite n'est effacée.
+function initHist(label = 'Début') {
+  const id = uid();
+  hist = { nodes: { [id]: { id, parent: null, kids: [], label, doc: clone(doc), t: Date.now() } }, root: id, cur: id };
+}
+let lastCommit = { key: null, t: 0 };
+const MAX_STATES = 500;
+function commit(label, key = null) {
+  const now = Date.now(), cur = hist.nodes[hist.cur];
+  if (key && lastCommit.key === key && now - lastCommit.t < 900 && !cur.kids.length && cur.parent) {
+    cur.doc = clone(doc); cur.t = now; cur.thumb = null;
+  } else {
+    const id = uid();
+    hist.nodes[id] = { id, parent: cur.id, kids: [], label, doc: clone(doc), t: now };
+    cur.kids.push(id); cur.next = id; hist.cur = id;
+    trimHist();
+  }
+  lastCommit = { key, t: now };
+  saveSoon(); refresh();
+}
+// Au-delà de 500 états, les plus anciens non ramifiés sont retirés
+function trimHist() {
+  const root = hist.nodes[hist.root];
+  if (Object.keys(hist.nodes).length > MAX_STATES && root.kids.length === 1 && hist.root !== hist.cur) {
+    delete hist.nodes[root.id]; hist.root = root.kids[0]; hist.nodes[hist.root].parent = null;
+  }
+}
+async function goTo(id) {
+  const st = hist.nodes[id];
+  if (!st) return;
+  hist.cur = id; lastCommit.key = null;
+  for (let n = st; n.parent; n = hist.nodes[n.parent]) hist.nodes[n.parent].next = n.id;
+  const was = doc.edit?.id; doc = clone(st.doc); if (doc.edit?.id !== was) doc.edit ? fitEdit() : fitAll(); // on entre ou on sort d'un symbole
+  S.sel = new Set([...S.sel].filter(nodeOf)); S.pts.clear();
+  if (S.scope && !nodeOf(S.scope)) S.scope = null;
+  await loadBitmaps(doc);
+  saveSoon(); refresh();
+}
+const undo = () => { const p = hist.nodes[hist.cur].parent; if (p) goTo(p); };
+const redo = () => { const c = hist.nodes[hist.cur], n = c.next && hist.nodes[c.next] ? c.next : c.kids.at(-1); if (n) goTo(n); };
+
+// ---------- Images et calques pixel ----------
+// Chaque trait crée une nouvelle image : les états d'historique restent intacts.
+function addBitmap(canvas) {
+  const id = uid();
+  bitmaps.set(id, { canvas, blob: null, used: Date.now() });
+  return id;
+}
+const sealBitmap = id => { // copie compressée, qui permet de libérer la mémoire des anciens états
+  const b = bitmaps.get(id);
+  if (!b || b.blob || !b.canvas) return Promise.resolve();
+  return new Promise(r => b.canvas.toBlob(x => { b.blob = x; r(); evict(); }, 'image/png'));
+};
+function evict() {
+  const keep = new Set(bitmapIds(doc));
+  [...bitmaps].filter(([id, b]) => b.canvas && b.blob && !keep.has(id)).sort((a, b) => b[1].used - a[1].used).slice(10).forEach(([, b]) => { b.canvas = null; });
+}
+const bitmapIds = d => { const o = []; eachNode(n => { if (n.bmp) o.push(n.bmp); if (n.mask) o.push(n.mask.bmp); }, allLists(d).flat()); if (d.sel) o.push(d.sel.bmp); return o; };
+async function blobCanvas(blob) {
+  const im = await createImageBitmap(blob), c = document.createElement('canvas');
+  c.width = im.width; c.height = im.height; c.getContext('2d').drawImage(im, 0, 0); im.close();
+  return c;
+}
+const loadBitmaps = d => Promise.all(bitmapIds(d).map(async id => {
+  const b = bitmaps.get(id);
+  if (!b) return;
+  b.used = Date.now();
+  if (!b.canvas && b.blob) b.canvas = await blobCanvas(b.blob);
+}));
+
+// ---------- Enregistrement automatique (IndexedDB) ----------
+const db = new Promise(r => {
+  try {
+    const q = indexedDB.open('tangente', 1);
+    q.onupgradeneeded = () => q.result.createObjectStore('kv');
+    q.onsuccess = () => r(q.result); q.onerror = () => r(null);
+  } catch { r(null); }
+});
+async function kvSet(k, v) {
+  const d = await db; if (!d) throw new Error('stockage indisponible');
+  return new Promise((ok, ko) => { const t = d.transaction('kv', 'readwrite'); t.objectStore('kv').put(v, k); t.oncomplete = ok; t.onerror = t.onabort = () => ko(t.error); });
+}
+async function kvGet(k) {
+  const d = await db; if (!d) return null;
+  return new Promise(ok => { const q = d.transaction('kv').objectStore('kv').get(k); q.onsuccess = () => ok(q.result); q.onerror = () => ok(null); });
+}
+const histData = () => ({ ...hist, nodes: Object.fromEntries(Object.entries(hist.nodes).map(([k, n]) => [k, { ...n, thumb: null }])) });
+async function packBitmaps() {
+  const ids = [...new Set(Object.values(hist.nodes).flatMap(n => bitmapIds(n.doc)))];
+  await Promise.all(ids.map(sealBitmap));
+  return ids.filter(id => bitmaps.get(id)?.blob).map(id => [id, bitmaps.get(id).blob]);
+}
+let saveTimer = 0;
+function saveSoon() { clearTimeout(saveTimer); setSaved('Modifié'); saveTimer = setTimeout(saveNow, 350); }
+async function saveNow() {
+  try { const bm = await packBitmaps(); await kvSet('doc', { v: 1, hist: histData(), bitmaps: bm }); setSaved('Enregistré'); }
+  catch { setSaved('Non enregistré'); }
+}
+// Copie de secours du document qu'on s'apprête à remplacer
+async function backup() {
+  if (!hist || Object.keys(hist.nodes).length < 2) return;
+  const h = histData(); try { await kvSet('prev', { v: 1, hist: h, bitmaps: await packBitmaps() }); } catch { toast('Copie de secours impossible : stockage plein'); }
+}
+async function reopenPrevious() {
+  const d = await kvGet('prev'); if (!d?.hist?.nodes?.[d.hist.cur]) return toast('Aucun document précédent');
+  await backup(); await openData(d.hist, d.bitmaps); saveSoon(); fitAll(); toast(`${doc.name} rouvert`);
+}
+async function restore() {
+  const d = await kvGet('doc');
+  if (!d?.hist?.nodes?.[d.hist.cur]) return false;
+  await openData(d.hist, d.bitmaps);
+  return true;
+}
+async function openData(h, bms) {
+  bitmaps.clear();
+  bms.forEach(([id, blob]) => bitmaps.set(id, { blob, canvas: null, used: 0 }));
+  hist = h; doc = clone(h.nodes[h.cur].doc);
+  S.sel.clear(); S.pts.clear(); S.scope = null;
+  await loadBitmaps(doc);
+}
