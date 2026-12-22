@@ -77,6 +77,7 @@ function drawOverlay(ctx, W, H) {
   // noms des plans de travail
   ctx.font = '500 12px "Plex Cond", sans-serif'; ctx.fillStyle = cssVar('--gris');
   if (S.view.z * Math.max(...doc.boards.map(b => b.w)) > 120) doc.boards.forEach(b => { const p = toScr(b); ctx.fillText(b.name, p.x, p.y - 7); });
+  drawGrids(ctx);
   ctx.strokeStyle = '#1AA6B8';
   doc.guides.forEach(g => { const p = toScr({ x: g.v, y: g.v }); g.axis === 'x' ? line(ctx, { x: p.x + .5, y: 0 }, { x: p.x + .5, y: H }) : line(ctx, { x: 0, y: p.y + .5 }, { x: W, y: p.y + .5 }); });
 
@@ -264,7 +265,7 @@ function best(list, vals) {
 function snapBox(b, e) { // renvoie le décalage à ajouter
   snapLines = [];
   if (!S.snap || e.ctrlKey || e.metaKey || !snapT) return { x: 0, y: 0 };
-  const rx = best(snapT.xs, [b.x, b.x + b.w / 2, b.x + b.w]), ry = best(snapT.ys, [b.y, b.y + b.h / 2, b.y + b.h]);
+  const vx = [b.x, b.x + b.w / 2, b.x + b.w], vy = [b.y, b.y + b.h / 2, b.y + b.h], rx = best([...snapT.xs, ...gridNear('x', vx)], vx), ry = best([...snapT.ys, ...gridNear('y', vy)], vy);
   const dx = rx?.d || 0, dy = ry?.d || 0, far = 1e5;
   if (rx) { const o = rx.t.b, y0 = o ? Math.min(o.y, b.y + dy) : -far, y1 = o ? Math.max(o.y + o.h, b.y + dy + b.h) : far; snapLines.push([{ x: rx.t.v, y: y0 }, { x: rx.t.v, y: y1 }]); }
   if (ry) { const o = ry.t.b, x0 = o ? Math.min(o.x, b.x + dx) : -far, x1 = o ? Math.max(o.x + o.w, b.x + dx + b.w) : far; snapLines.push([{ x: x0, y: ry.t.v }, { x: x1, y: ry.t.v }]); }

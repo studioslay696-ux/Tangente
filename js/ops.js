@@ -216,6 +216,7 @@ const CMD = [
   C('zoomin', 'Zoom avant', () => zoomAt(1.25), 'ctrl++'), C('zoomout', 'Zoom arrière', () => zoomAt(.8), 'ctrl+-'), C('fit', 'Voir tout', fitAll, 'ctrl+0'), C('z100', 'Taille réelle', () => zoomAt(1 / S.view.z), 'ctrl+1'),
   C('fitsel', 'Zoom sur la sélection', () => fitBox(unionBox(selected().map(bounds))), 'ctrl+2'),
   C('wire', 'Vue filaire', () => { S.outline = !S.outline; refresh(); }, 'ctrl+y'), C('snap', 'Magnétisme', () => { S.snap = !S.snap; toast(S.snap ? 'Magnétisme activé' : 'Magnétisme désactivé'); refresh(); }, 'ctrl+shift+;'),
+  C('showgrid', 'Grille', () => toggleGrid(), "ctrl+'"),
   C('rulers', 'Règles', () => { S.rulers = !S.rulers; refresh(); }, 'ctrl+r'), C('noguides', 'Effacer les repères', () => { doc.guides = []; commit('Effacer les repères'); }),
   C('theme', 'Thème clair ou sombre', () => { const t = document.documentElement, d = t.dataset.theme === 'sombre' ? 'clair' : 'sombre'; t.dataset.theme = d; localStorage.setItem('tangente-theme', d); refresh(); }),
   C('hist', 'Afficher l’historique', () => { document.body.classList.toggle('sans-histo'); refresh(); }, 'ctrl+h'),
@@ -229,7 +230,7 @@ const MENUS = {
   Tracé: ['union', 'subtract', 'intersect', 'exclude', '-', 'flatten', 'outline', 'offset', '-', 'simplify', 'join', 'reverse', '-', 'lpeapply'],
   Calque: ['newpixel', 'adjust', '-', 'mask', 'maskinv', 'masksel', 'maskapply', 'maskdel', '-', 'pcopy', 'pcut'],
   Sélection: ['pall', 'pnone', 'pinv', '-', 'pgrow', 'pshrink', 'pfeather', 'psmooth', '-', 'player', 'pquick', 'ppath', '-', 'pfill', 'pcopy', 'pcut', 'mask'],
-  Affichage: ['zoomin', 'zoomout', 'fit', 'z100', 'fitsel', '-', 'wire', 'proof', 'gamut', 'snap', 'rulers', 'noguides', '-', 'theme', 'hist', 'palette'],
+  Affichage: ['zoomin', 'zoomout', 'fit', 'z100', 'fitsel', '-', 'wire', 'proof', 'gamut', 'snap', 'showgrid', 'rulers', 'noguides', '-', 'theme', 'hist', 'palette'],
 };
 const CONTEXT = ['cut', 'copy', 'paste', 'dup', 'del', '-', 'group', 'ungroup', 'clip', 'symbol', 'pattern', '-', 'front', 'back', '-', 'flatten', 'simplify', 'raster'];
 
