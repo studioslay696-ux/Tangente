@@ -45,7 +45,7 @@ const ICO = {
   tl: '<path d="M4 5h12M4 10h7M4 15h10"/>', tc: '<path d="M4 5h12M6.500 10h7M5 15h10"/>', tr: '<path d="M4 5h12M9 10h7M6 15h10"/>', path: '<path d="M4 15c1-12 11 0 12-10"/>',
 };
 const icon = n => { const t = document.createElement('template'); t.innerHTML = `<svg class="i" viewBox="0 0 20 20" aria-hidden="true">${ICO[n]}</svg>`; return t.content.firstChild; };
-const keyName = k => k ? k.split('+').map(p => ({ ctrl: 'Ctrl', shift: 'Maj', delete: 'Suppr', '': '+' }[p] ?? p.toUpperCase())).join('+').replace('+++', '++') : '';
+const keyName = k => { if (!k) return ''; const plus = k.endsWith('++'), ps = (plus ? k.slice(0, -2) : k).split('+').filter(Boolean); if (plus) ps.push('+'); return ps.map(p => ({ ctrl: 'Ctrl', shift: 'Maj', alt: 'Alt', delete: 'Suppr' }[p] ?? p.toUpperCase())).join('+'); };
 const ib = (ic, label, fn, x = {}) => el('button', { class: 'ico' + (x.class ? ' ' + x.class : ''), title: label, 'aria-label': label, 'aria-pressed': x.on === undefined ? null : String(x.on), type: 'button', onclick: fn, disabled: x.off }, icon(ic));
 
 // ---------- Messages ----------
