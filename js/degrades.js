@@ -80,7 +80,9 @@ function meshCanvas(p, W, H) {
   cv = document.createElement('canvas'); cv.width = W; cv.height = H; const ctx = cv.getContext('2d'), img = ctx.createImageData(W, H), D = img.data, al = Math.round(255 * (p.opacity ?? 1));
   // la surface déborde un peu du filet (E sous-pas) : une fois découpée par la forme, aucun jour au bord
   const E = 3, NU = p.cols * MESH_SUB + 2 * E, NV = p.rows * MESH_SUB + 2 * E, get = meshVals(p), G = [];
-  for (let b = 0; b <= NV; b++) for (let a = 0; a <= NU; a++) { const e = meshEval(p, (a - E) / MESH_SUB, (b - E) / MESH_SUB, get), rgb = hexRgb(fromOk([e[2], e[3], e[4]])); G.push([e[0] * W, e[1] * H, ...rgb]); }
+  for (let b = 0; b <= NV; b++) for (let a = 0; a <= NU; a++) {
+    // la position déborde du filet, mais la couleur est prise au bord le plus proche : pas de teinte inventée au-delà
+    const u = (a - E) / MESH_SUB, v = (b - E) / MESH_SUB, e = meshEval(p, u, v, get), k = (u < 0 || v < 0 || u > p.cols || v > p.rows) ? meshEval(p, clamp(u, 0, p.cols), clamp(v, 0, p.rows), get) : e, rgb = hexRgb(fromOk([k[2], k[3], k[4]])); G.push([e[0] * W, e[1] * H, ...rgb]); }
   const tri = (A, B, C) => {
     const x0 = Math.max(0, Math.floor(Math.min(A[0], B[0], C[0]))), x1 = Math.min(W - 1, Math.ceil(Math.max(A[0], B[0], C[0]))), y0 = Math.max(0, Math.floor(Math.min(A[1], B[1], C[1]))), y1 = Math.min(H - 1, Math.ceil(Math.max(A[1], B[1], C[1])));
     const den = (B[1] - C[1]) * (A[0] - C[0]) + (C[0] - B[0]) * (A[1] - C[1]); if (Math.abs(den) < 1e-9) return;

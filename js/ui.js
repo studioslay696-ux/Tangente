@@ -100,6 +100,8 @@ function openPicker(anchor, { list, grad = false, prop = 'color', done, none }) 
   const ck = () => { const p = list()[0]; return grad && isGrad(p) ? 'c' : prop; };
   const setC = (hex, link) => {
     const c = cur(), k = ck(), old = c[k];
+    // les cases CMJN et l'alerte d'impression suivent la couleur pendant le geste (sauf si on est en train d'y taper)
+    const cb = box.querySelector('.cmjn-bloc'); if (cb && !cb.contains(document.activeElement) && hex[0] === '#') cb.replaceWith(cmykRow(hex, h => { setC(h); draw(); }));
     if (!link && old?.[0] === '@') { const s = doc.swatches.find(q => q.id === old.slice(1)); if (s) { s.c = hex; done('Modifier une nuance globale'); return; } }
     apply(p => { if (grad && isGrad(p)) { const s = p.stops?.[si]; if (s) s.c = hex; } else p[prop] = hex; }); // la clé 'c' sert aussi aux nœuds de filet : décider par le type, pas par la clé
   };
