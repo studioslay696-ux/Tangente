@@ -101,7 +101,7 @@ function openPicker(anchor, { list, grad = false, prop = 'color', done, none }) 
   const setC = (hex, link) => {
     const c = cur(), k = ck(), old = c[k];
     if (!link && old?.[0] === '@') { const s = doc.swatches.find(q => q.id === old.slice(1)); if (s) { s.c = hex; done('Modifier une nuance globale'); return; } }
-    apply(p => { if (k === 'c') { const s = p.stops?.[si]; if (s) s.c = hex; } else p[prop] = hex; });
+    apply(p => { if (grad && isGrad(p)) { const s = p.stops?.[si]; if (s) s.c = hex; } else p[prop] = hex; }); // la clé 'c' sert aussi aux nœuds de filet : décider par le type, pas par la clé
   };
   const draw = () => {
     const p = list()[0]; if (!p) { closePops(); return; } const c = cur(), raw = c[ck()], hex = col(raw); let v = hsv(hex); if (v[1] < .01 && H !== null) v[0] = H; H = v[0];
