@@ -171,7 +171,7 @@ tools.mesh = {
     let n = this.target(), i = this.hitPt(n, s);
     if (i >= 0) { S.meshPt = i; D = { n, i }; renderUI(); refresh({ ui: false }); return; }
     const h = hitAt(p, { deep: true, list: doc.nodes });
-    if (!h || !VEC(h) || !h.fills) { if (!h) { setSel([]); S.meshPt = null; } else toast('Le filet se pose sur une forme ou un tracé'); return; }
+    if (!h || !VEC(h) || !h.fills) { if (!h) { if (n && this.meshOf(n)) return this.validate(); setSel([]); S.meshPt = null; } else toast('Le filet se pose sur une forme ou un tracé'); return; }
     if (h !== n) { setSel([h.id]); n = h; S.meshPt = null; }
     if (!this.meshOf(n)) { n.fills = n.fills.filter(f => f.type !== 'mesh'); n.fills.push(newMesh(n, S.mesh.rows, S.mesh.cols)); S.meshPt = null; commit('Filet de dégradé'); }
   },
@@ -191,8 +191,8 @@ tools.mesh = {
     m.pts.forEach((q, i) => { const s = toScr(this.world(n, m, q)), on = i === S.meshPt; dot(ctx, s, on ? 8 : 6, '#fff', BLEU); dot(ctx, s, on ? 6 : 4, col(q.c), on ? BLEU : 'rgba(0,0,0,.25)'); });
   },
   // Filet auto : pose un filet s'il n'y en a pas, puis fait épouser le contour à ses nœuds
-  autoBtn() {
-    return el('button', { class: 'btn plein', type: 'button', title: 'Le bord du filet suit le contour de la forme', onclick: () => {
+  autoBtn(main = true) {
+    return el('button', { class: main ? 'btn plein' : 'btn', type: 'button', title: 'Le bord du filet suit le contour de la forme', onclick: () => {
       const t = this.target(); if (!t) return; let q = this.meshOf(t); const src = t.fills.filter(f => isOn(f) && f.type !== 'mesh').at(-1);
       const fresh = !q || q.pts.every((p, i) => Math.abs(p.x - (i % (q.cols + 1)) / q.cols) < 1e-9 && Math.abs(p.y - Math.floor(i / (q.cols + 1)) / q.rows) < 1e-9);
       if (!q) { q = { type: 'mesh', rows: S.mesh.rows, cols: S.mesh.cols, pts: [], opacity: 1, on: true }; }
@@ -202,6 +202,8 @@ tools.mesh = {
       S.meshPt = null; commit('Filet auto');
     } }, 'Filet auto');
   },
+  // Valider : le filet est déjà enregistré dans le remplissage ; on quitte l'édition et on garde la forme sélectionnée
+  validate() { closePops(); S.meshPt = null; setTool('select'); toast('Filet validé. Pour le retoucher : outil Filet (O)'); },
   opts() {
     const n = this.target(), m = this.meshOf(n), re = () => renderUI(), o = [];
     const rc = (k, l) => num(l, m ? m[k] : S.mesh[k], v => { v = Math.round(v); S.mesh[k] = v; const t = this.target(), q = this.meshOf(t); if (q) { remesh(q, k === 'rows' ? v : q.rows, k === 'cols' ? v : q.cols); S.meshPt = null; commit('Filet : ' + l.toLowerCase(), 'mesh' + k); } else re(); }, { min: 1, max: 12, key: 'mesh' + k });
@@ -209,8 +211,15 @@ tools.mesh = {
     if (!m) { o.push(n ? this.autoBtn() : null, el('span', { class: 'vide' }, n ? 'Clique l’objet pour poser un filet droit, ou Filet auto' : 'Clique l’objet à colorer')); return o.filter(Boolean); }
     const q = m.pts[S.meshPt];
     if (q) o.push(el('span', { class: 'vide' }, 'Nœud'), chip({ type: 'solid', color: q.c, opacity: 1 }, 'Couleur du nœud', a => openPicker(a, { list: () => { const t = this.meshOf(this.target()); return t?.pts[S.meshPt] ? [t.pts[S.meshPt]] : []; }, prop: 'c', done: l => commit(l, 'meshc' + S.meshPt) })));
-    else o.push(el('span', { class: 'vide' }, 'Clique un nœud pour choisir sa couleur'));
-    o.push(this.autoBtn());
+    else o.push(el('span', { class: 'vide' }, 'Clique un nœud pour sa couleur'));
+    // Fond : les nœuds qui portent la couleur la plus répandue (ceux qu'on n'a pas retouchés) changent ensemble
+    const cnt = {}; m.pts.forEach(p => { cnt[p.c] = (cnt[p.c] || 0) + 1; }); const base = Object.keys(cnt).reduce((a, b) => cnt[b] > cnt[a] ? b : a);
+    o.push(el('span', { class: 'vide' }, 'Fond'), chip({ type: 'solid', color: base, opacity: 1 }, 'Couleur de fond du filet', a => {
+      const ids = m.pts.map((p, i) => p.c === base ? i : -1).filter(i => i >= 0);
+      openPicker(a, { list: () => { const t = this.meshOf(this.target()); return t ? ids.map(i => t.pts[i]).filter(Boolean) : []; }, prop: 'c', done: l => commit('Fond du filet', 'meshfond') });
+    }));
+    o.push(this.autoBtn(false));
+    o.push(el('button', { class: 'btn plein', type: 'button', title: 'Garder le filet et revenir à la sélection (Entrée)', onclick: () => this.validate() }, 'Valider'));
     o.push(el('button', { class: 'btn', type: 'button', onclick: () => { const t = this.target(); t.fills = t.fills.filter(f => f.type !== 'mesh'); S.meshPt = null; commit('Retirer le filet'); } }, 'Retirer le filet'));
     return o;
   },
@@ -267,3 +276,8 @@ function blendObjects(steps) {
 }
 let blendSteps = 6;
 CMD.push(C('blend', 'Mélanger deux objets…', () => { if (sels().filter(VEC).length !== 2) return toast('Sélectionne exactement deux formes ou tracés à mélanger'); ask('Nombre d’étapes', blendSteps, v => { blendSteps = clamp(Math.round(v), 1, 200); blendObjects(blendSteps); }); }));
+// Entrée valide le filet en cours d'édition
+addEventListener('keydown', e => {
+  if (S.tool !== 'mesh' || e.key !== 'Enter' || typing(e) || document.querySelector('dialog[open], .pop')) return;
+  const n = tools.mesh.target(); if (n && tools.mesh.meshOf(n)) { e.preventDefault(); tools.mesh.validate(); }
+});
