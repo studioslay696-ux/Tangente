@@ -602,9 +602,10 @@ function lineEnds(skip) {
 }
 function lineEndAt(s, skip) { let best = null, bd = matchMedia('(pointer: coarse)').matches ? 14 : 8; for (const e of lineEnds(skip)) { const d = dist(toScr(e.p), s); if (d < bd) { bd = d; best = e; } } return best; }
 tools.line = {
-  name: 'Ligne', key: 'l', cursor: 'crosshair', help: 'Maj : angles de 45°. Pars du bout d’une ligne ou finis dessus : les lignes restent séparées mais reliées.',
+  name: 'Ligne', key: 'l', cursor: 'crosshair', help: 'Glisser, ou clic puis clic. Maj : angles de 45°. Pars du bout d’une ligne ou finis dessus : les lignes restent séparées mais reliées. Échap annule.',
   hover(p, s) { this.hov = lineEndAt(s); refresh({ ui: false }); return 'crosshair'; },
   down(e, p, s) {
+    if (D?.click) { this.move(e, p, s); D.click = 2; return; } // second clic : la ligne se termine au relâché
     snapT = snapTargets(); const end = lineEndAt(s);
     p = end ? { x: end.p.x, y: end.p.y } : snapPt(p, e); // depuis un bout existant : nouvelle ligne, reliée à ce bout
     const n = addNode(mkPath([{ closed: false, pts: [P(p.x, p.y), P(p.x, p.y)] }], [], [newStroke()], 'Ligne')); S.sel = new Set([n.id]); S.pts.clear(); D = { n, sub: n.subs[0], si: 0, p0: p, from: end };
@@ -613,7 +614,10 @@ tools.line = {
     if (!D) return; let q = e.shiftKey ? con45(D.p0, p) : snapPt(p, e); const t = D.sub.pts.at(-1);
     const to = lineEndAt(s || toScr(p), { n: D.n, si: D.si }); D.to = to; if (D.to && !e.shiftKey) q = { x: D.to.p.x, y: D.to.p.y }; t.x = q.x; t.y = q.y; hint(`${round(dist(D.p0, q), 1)} à ${round(-Math.atan2(q.y - D.p0.y, q.x - D.p0.x) * 180 / Math.PI, 1)}°`); refresh({ ui: false }); },
   up() {
-    if (!D) return; const { sub, to, from } = D; D = null; snapLines = []; hint();
+    if (!D) return; const { sub, to, from } = D;
+    // simple clic sans glisser : la ligne suit la souris jusqu'au clic suivant
+    if (D.click !== 2 && dist(toScr(sub.pts.at(-1)), toScr(sub.pts[0])) < 4) { D.click = 1; hint('Clique pour finir la ligne, Échap pour annuler'); return; }
+    D = null; snapLines = []; hint();
     if (dist(sub.pts.at(-1), sub.pts[0]) < .5) { revert(); refresh(); return; }
     if (from) linkPoints(from.p, sub.pts[0]); if (to) linkPoints(to.p, sub.pts.at(-1));
     commit(from || to ? 'Ligne reliée' : 'Ligne'); refresh();
