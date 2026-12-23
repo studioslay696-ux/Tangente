@@ -69,7 +69,7 @@ function meshVals(p) {
 }
 // Point de la surface aux paramètres (u, v), u ∈ [0, cols], v ∈ [0, rows] : [x, y, L, a, b]
 function meshEval(p, u, v, get = meshVals(p)) {
-  const i = Math.min(Math.floor(u), p.cols - 1), j = Math.min(Math.floor(v), p.rows - 1), s = u - i, t = v - j, rowsV = [];
+  const i = clamp(Math.floor(u), 0, p.cols - 1), j = clamp(Math.floor(v), 0, p.rows - 1), s = u - i, t = v - j, rowsV = [];
   for (let dj = -1; dj <= 2; dj++) { const a = get(i - 1, j + dj), b = get(i, j + dj), c = get(i + 1, j + dj), d = get(i + 2, j + dj); rowsV.push(a.map((_, k) => cr(a[k], b[k], c[k], d[k], s))); }
   return rowsV[0].map((_, k) => cr(rowsV[0][k], rowsV[1][k], rowsV[2][k], rowsV[3][k], t));
 }
@@ -78,8 +78,9 @@ function meshCanvas(p, W, H) {
   const key = JSON.stringify([p.rows, p.cols, p.pts, p.opacity ?? 1, W, H]); let cv = meshCache.get(key);
   if (cv) { meshCache.delete(key); meshCache.set(key, cv); return cv; }
   cv = document.createElement('canvas'); cv.width = W; cv.height = H; const ctx = cv.getContext('2d'), img = ctx.createImageData(W, H), D = img.data, al = Math.round(255 * (p.opacity ?? 1));
-  const NU = p.cols * MESH_SUB, NV = p.rows * MESH_SUB, get = meshVals(p), G = [];
-  for (let b = 0; b <= NV; b++) for (let a = 0; a <= NU; a++) { const e = meshEval(p, a / MESH_SUB, b / MESH_SUB, get), rgb = hexRgb(fromOk([e[2], e[3], e[4]])); G.push([e[0] * W, e[1] * H, ...rgb]); }
+  // la surface déborde un peu du filet (E sous-pas) : une fois découpée par la forme, aucun jour au bord
+  const E = 3, NU = p.cols * MESH_SUB + 2 * E, NV = p.rows * MESH_SUB + 2 * E, get = meshVals(p), G = [];
+  for (let b = 0; b <= NV; b++) for (let a = 0; a <= NU; a++) { const e = meshEval(p, (a - E) / MESH_SUB, (b - E) / MESH_SUB, get), rgb = hexRgb(fromOk([e[2], e[3], e[4]])); G.push([e[0] * W, e[1] * H, ...rgb]); }
   const tri = (A, B, C) => {
     const x0 = Math.max(0, Math.floor(Math.min(A[0], B[0], C[0]))), x1 = Math.min(W - 1, Math.ceil(Math.max(A[0], B[0], C[0]))), y0 = Math.max(0, Math.floor(Math.min(A[1], B[1], C[1]))), y1 = Math.min(H - 1, Math.ceil(Math.max(A[1], B[1], C[1])));
     const den = (B[1] - C[1]) * (A[0] - C[0]) + (C[0] - B[0]) * (A[1] - C[1]); if (Math.abs(den) < 1e-9) return;
@@ -120,6 +121,37 @@ function newMesh(n, rows, cols) {
   for (let j = 0; j <= rows; j++) for (let i = 0; i <= cols; i++) { const x = i / cols, y = j / rows; m.pts.push({ x, y, c: paintColorAt(src, n, app(M, { x: box.x + x * box.w, y: box.y + y * box.h })) }); }
   return m;
 }
+// Filet auto : le bord du filet épouse le contour de la forme. Le contour (le plus grand sous-tracé fermé) est coupé en
+// quatre côtés aux points les plus proches des coins de la boîte, chaque côté est réparti à longueur égale, puis l'intérieur
+// est rempli par un carreau de Coons (mélange des quatre côtés) : les nœuds suivent la forme, rangée après rangée.
+function outlineLoop(n) {
+  let best = null;
+  for (const s of geom(n)) {
+    if (!s.closed || s.pts.length < 2) continue; const poly = [];
+    for (let i = 0; i < segCount(s); i++) { const c = seg(s, i); if (isLine(c)) poly.push(c[0]); else for (let k = 0; k < 16; k++) poly.push(bezAt(c, k / 16)); }
+    const a = Math.abs(poly.reduce((t, p, i) => { const q = poly[(i + 1) % poly.length]; return t + p.x * q.y - q.x * p.y; }, 0));
+    if (!best || a > best.a) best = { a, poly };
+  }
+  return best?.poly;
+}
+function fitMesh(n, m) {
+  const poly = outlineLoop(n); if (!poly || poly.length < 4) return false;
+  const { box, M } = gradPts(m, n), Mi = inv(M); let L = poly.map(p => { const q = app(Mi, p); return { x: (q.x - box.x) / box.w, y: (q.y - box.y) / box.h }; });
+  if (L.reduce((t, p, i) => { const q = L[(i + 1) % L.length]; return t + p.x * q.y - q.x * p.y; }, 0) < 0) L.reverse(); // sens horaire à l'écran
+  const near = (x, y) => L.reduce((b, p, i) => (p.x - x) ** 2 + (p.y - y) ** 2 < (L[b].x - x) ** 2 + (L[b].y - y) ** 2 ? i : b, 0);
+  const t0 = near(0, 0); L = [...L.slice(t0), ...L.slice(0, t0)]; L.push(L[0]);
+  const cum = [0]; for (let i = 1; i < L.length; i++) cum.push(cum[i - 1] + dist(L[i - 1], L[i])); const tot = cum.at(-1); if (tot <= 0) return false;
+  let c = [near(1, 0), near(1, 1), near(0, 1)].map(i => cum[i]); if (!(c[0] > 0 && c[0] < c[1] && c[1] < c[2] && c[2] < tot)) c = [tot / 4, tot / 2, tot * 3 / 4]; // coins hors d'ordre : quarts du contour
+  const at = d => { let i = cum.findIndex(v => v >= d); if (i <= 0) return { ...L[0] }; const k = (d - cum[i - 1]) / ((cum[i] - cum[i - 1]) || 1); return mid(L[i - 1], L[i], k); };
+  const side = (a, b, k) => Array.from({ length: k + 1 }, (_, j) => at(a + (b - a) * j / k));
+  const { rows, cols } = m, top = side(0, c[0], cols), right = side(c[0], c[1], rows), bottom = side(c[1], c[2], cols).reverse(), left = side(c[2], tot, rows).reverse();
+  const TL = top[0], TR = top[cols], BR = bottom[cols], BL = bottom[0], pts = [];
+  for (let j = 0; j <= rows; j++) for (let i = 0; i <= cols; i++) {
+    const u = i / cols, v = j / rows, f = k => (1 - v) * top[i][k] + v * bottom[i][k] + (1 - u) * left[j][k] + u * right[j][k] - ((1 - u) * (1 - v) * TL[k] + u * (1 - v) * TR[k] + (1 - u) * v * BL[k] + u * v * BR[k]);
+    pts.push({ x: f('x'), y: f('y'), c: m.pts[j * (cols + 1) + i]?.c || '#FFFFFF' });
+  }
+  m.pts = pts; return true;
+}
 // Changer le nombre de rangées ou de colonnes : les nouveaux nœuds sont pris sur la surface actuelle, l'aspect ne bouge pas
 function remesh(p, rows, cols) {
   const get = meshVals(p), pts = [];
@@ -158,14 +190,27 @@ tools.mesh = {
     }
     m.pts.forEach((q, i) => { const s = toScr(this.world(n, m, q)), on = i === S.meshPt; dot(ctx, s, on ? 8 : 6, '#fff', BLEU); dot(ctx, s, on ? 6 : 4, col(q.c), on ? BLEU : 'rgba(0,0,0,.25)'); });
   },
+  // Filet auto : pose un filet s'il n'y en a pas, puis fait épouser le contour à ses nœuds
+  autoBtn() {
+    return el('button', { class: 'btn plein', type: 'button', title: 'Le bord du filet suit le contour de la forme', onclick: () => {
+      const t = this.target(); if (!t) return; let q = this.meshOf(t); const src = t.fills.filter(f => isOn(f) && f.type !== 'mesh').at(-1);
+      const fresh = !q || q.pts.every((p, i) => Math.abs(p.x - (i % (q.cols + 1)) / q.cols) < 1e-9 && Math.abs(p.y - Math.floor(i / (q.cols + 1)) / q.rows) < 1e-9);
+      if (!q) { q = { type: 'mesh', rows: S.mesh.rows, cols: S.mesh.cols, pts: [], opacity: 1, on: true }; }
+      if (!fitMesh(t, q)) return toast('Il faut une forme fermée pour que le filet la suive');
+      if (fresh) q.pts.forEach(p => { p.c = paintColorAt(src, t, this.world(t, q, p)); }); // filet vierge : les couleurs viennent du remplissage, aux nouveaux nœuds
+      if (!this.meshOf(t)) { t.fills = t.fills.filter(f => f.type !== 'mesh'); t.fills.push(q); }
+      S.meshPt = null; commit('Filet auto');
+    } }, 'Filet auto');
+  },
   opts() {
     const n = this.target(), m = this.meshOf(n), re = () => renderUI(), o = [];
     const rc = (k, l) => num(l, m ? m[k] : S.mesh[k], v => { v = Math.round(v); S.mesh[k] = v; const t = this.target(), q = this.meshOf(t); if (q) { remesh(q, k === 'rows' ? v : q.rows, k === 'cols' ? v : q.cols); S.meshPt = null; commit('Filet : ' + l.toLowerCase(), 'mesh' + k); } else re(); }, { min: 1, max: 12, key: 'mesh' + k });
     o.push(rc('rows', 'Rangées'), rc('cols', 'Colonnes'));
-    if (!m) { o.push(el('span', { class: 'vide' }, n ? 'Clique l’objet pour poser le filet' : 'Clique l’objet à colorer')); return o; }
+    if (!m) { o.push(n ? this.autoBtn() : null, el('span', { class: 'vide' }, n ? 'Clique l’objet pour poser un filet droit, ou Filet auto' : 'Clique l’objet à colorer')); return o.filter(Boolean); }
     const q = m.pts[S.meshPt];
     if (q) o.push(el('span', { class: 'vide' }, 'Nœud'), chip({ type: 'solid', color: q.c, opacity: 1 }, 'Couleur du nœud', a => openPicker(a, { list: () => { const t = this.meshOf(this.target()); return t?.pts[S.meshPt] ? [t.pts[S.meshPt]] : []; }, prop: 'c', done: l => commit(l, 'meshc' + S.meshPt) })));
     else o.push(el('span', { class: 'vide' }, 'Clique un nœud pour choisir sa couleur'));
+    o.push(this.autoBtn());
     o.push(el('button', { class: 'btn', type: 'button', onclick: () => { const t = this.target(); t.fills = t.fills.filter(f => f.type !== 'mesh'); S.meshPt = null; commit('Retirer le filet'); } }, 'Retirer le filet'));
     return o;
   },
