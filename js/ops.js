@@ -152,6 +152,10 @@ function distribute(axis) {
   const a = q[0].b, z = q.at(-1).b, gap = (z[axis] + z[D1] - a[axis] - q.reduce((s, o) => s + o.b[D1], 0)) / (q.length - 1); let at = a[axis];
   q.forEach(o => { const d = at - o.b[axis]; transform(o.n, axis === 'x' ? mTrans(d, 0) : mTrans(0, d)); at += o.b[D1] + gap; }); commit('Répartir');
 }
+function rotateSel(a) {
+  const ns = sels(), f = unionBox(ns.map(bounds)); if (!f) return toast('Sélectionne ce que tu veux faire pivoter');
+  const c = { x: f.x + f.w / 2, y: f.y + f.h / 2 }; ns.forEach(n => transform(n, mRot(a, c))); commit('Pivoter');
+}
 function flip(axis) {
   const f = unionBox(sels().map(bounds)); if (!f) return; const c = { x: f.x + f.w / 2, y: f.y + f.h / 2 };
   sels().forEach(n => transform(n, axis === 'x' ? mScale(-1, 1, c) : mScale(1, -1, c))); commit('Symétrie');
@@ -208,6 +212,7 @@ const CMD = [
   C('flatten', 'Convertir en tracé', flatten), C('outline', 'Vectoriser le contour', outlineStroke), C('offset', 'Décaler le tracé…', () => ask('Distance (négative vers l’intérieur)', 10, offsetPath)),
   C('simplify', 'Simplifier', simplify), C('join', 'Joindre', join, 'ctrl+j'),
   C('reverse', 'Inverser le sens', () => { const n = need(q => q.type === 'path', 'Sélectionne un tracé'); if (n.length) { n.forEach(q => { q.subs.forEach(reverseSub); flipStrokes(q); }); commit('Inverser le sens'); } }),
+  C('rotr', 'Pivoter de 90° à droite', () => rotateSel(90), 'ctrl+alt+r'), C('rotl', 'Pivoter de 90° à gauche', () => rotateSel(-90), 'ctrl+alt+l'),
   C('fliph', 'Symétrie horizontale', () => flip('x')), C('flipv', 'Symétrie verticale', () => flip('y')),
   C('radial', 'Répétition radiale', () => repeat('radial')), C('mirror', 'Symétrie vivante', () => repeat('mirror')), C('grid', 'Répétition en grille', () => repeat('grid')),
   C('textpath', 'Texte sur tracé (ou détacher)', textOnPath),
@@ -226,7 +231,7 @@ const cmd = id => CMD.find(c => c.id === id);
 const MENUS = {
   Fichier: ['new', 'open', 'prev', 'save', '-', 'capture', 'material', '-', 'export', 'print', 'verify'],
   Édition: ['undo', 'redo', '-', 'cut', 'copy', 'paste', 'pastein', 'dup', 'del', '-', 'all', 'samefill', 'samestroke'],
-  Objet: ['group', 'ungroup', 'clip', '-', 'symbol', 'symedit', 'symdetach', 'pattern', 'editdone', '-', 'brushart', 'brushpat', 'brushsca', '-', 'blend', 'contrast', '-', 'front', 'fwd', 'bwd', 'back', '-', 'fliph', 'flipv', '-', 'radial', 'mirror', 'grid', '-', 'textpath', 'outtext', 'outkeep', 'raster'],
+  Objet: ['group', 'ungroup', 'clip', '-', 'symbol', 'symedit', 'symdetach', 'pattern', 'editdone', '-', 'brushart', 'brushpat', 'brushsca', '-', 'blend', 'contrast', '-', 'front', 'fwd', 'bwd', 'back', '-', 'rotr', 'rotl', 'fliph', 'flipv', '-', 'radial', 'mirror', 'grid', '-', 'textpath', 'outtext', 'outkeep', 'raster'],
   Tracé: ['union', 'subtract', 'intersect', 'exclude', '-', 'flatten', 'outline', 'offset', '-', 'simplify', 'join', 'reverse', '-', 'lpeapply'],
   Calque: ['newpixel', 'adjust', '-', 'mask', 'maskinv', 'masksel', 'maskapply', 'maskdel', '-', 'pcopy', 'pcut'],
   Sélection: ['pall', 'pnone', 'pinv', '-', 'pgrow', 'pshrink', 'pfeather', 'psmooth', '-', 'player', 'pquick', 'ppath', '-', 'pfill', 'pcopy', 'pcut', 'mask'],

@@ -128,7 +128,15 @@ function drawFrame(ctx) {
   const c = f.sel.every(isPixel) ? ROUGE : BLEU, q = HANDLES.map(h => toScr(hPos(f, h)));
   ctx.strokeStyle = c; ctx.beginPath(); [0, 2, 4, 6].forEach((i, k) => k ? ctx.lineTo(q[i].x, q[i].y) : ctx.moveTo(q[i].x, q[i].y)); ctx.closePath(); ctx.stroke();
   visibleHandles(f, q).forEach(i => dot(ctx, q[i], 3.5, '#fff', c, true));
+  const rh = rotHandle(f); ctx.strokeStyle = c; line(ctx, rh.a, rh.k); dot(ctx, rh.k, 5, '#fff', c);
+  ctx.beginPath(); ctx.arc(rh.k.x, rh.k.y, 2.2, -2.6, 1.6); ctx.stroke();
   const r = radiusHandle(f); if (r) dot(ctx, toScr(r), 4, '#fff', c);
+}
+// Poignée de rotation : une pastille reliée au milieu du bord haut, à l'extérieur du cadre
+function rotHandle(f) {
+  const t = toScr(hPos(f, [.5, 0])), c = toScr(hPos(f, [.5, .5])); let dx = t.x - c.x, dy = t.y - c.y, l = Math.hypot(dx, dy);
+  if (l < 1) { const r = toScr(hPos(f, [1, .5])); dx = r.y - c.y; dy = c.x - r.x; l = Math.hypot(dx, dy); if (l < 1) { dx = 0; dy = -1; l = 1; } }
+  const k = matchMedia('(pointer: coarse)').matches ? 34 : 26; return { a: t, k: { x: t.x + dx / l * k, y: t.y + dy / l * k } };
 }
 const visibleHandles = (f, q) => HANDLES.map((_, i) => i).filter(i => i % 2 === 0 || (i % 4 === 1 ? dist(q[0], q[2]) > 40 : dist(q[0], q[6]) > 40));
 // Poignée d'arrondi des rectangles
@@ -144,14 +152,16 @@ function hitFrame(s) {
   const r = radiusHandle(f); if (r && dist(toScr(r), s) < 7) return { f, kind: 'radius' };
   const q = HANDLES.map(h => toScr(hPos(f, h)));
   const tol = matchMedia('(pointer: coarse)').matches ? 14 : 7;
+  if (dist(rotHandle(f).k, s) < tol + 2) return { f, kind: 'rotate', i: -1 };
   for (const i of visibleHandles(f, q)) if (dist(q[i], s) < tol) return { f, kind: 'scale', i };
   const c = toScr(hPos(f, [.5, .5]));
   for (const i of [0, 2, 4, 6]) if (dist(q[i], s) < 24 && dist(s, c) > dist(q[i], c)) return { f, kind: 'rotate', i };
   return null;
 }
+const ROT_CURSOR = `url("data:image/svg+xml,${encodeURIComponent('<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24"><g fill="none" stroke-linecap="round" stroke-linejoin="round"><path d="M18.5 9A7 7 0 1 0 19 14" stroke="#fff" stroke-width="4"/><path d="M19.5 4.5V9.5H14.5" stroke="#fff" stroke-width="4"/><path d="M18.5 9A7 7 0 1 0 19 14" stroke="#17242E" stroke-width="1.8"/><path d="M19.5 4.5V9.5H14.5" stroke="#17242E" stroke-width="1.8"/></g></svg>')}") 12 12, grab`;
 const RESIZE = ['ew-resize', 'nwse-resize', 'ns-resize', 'nesw-resize'];
 function frameCursor(h) {
-  if (h.kind === 'rotate') return 'grab';
+  if (h.kind === 'rotate') return ROT_CURSOR;
   if (h.kind === 'radius') return 'pointer';
   const c = toScr(hPos(h.f, [.5, .5])), p = toScr(hPos(h.f, HANDLES[h.i]));
   return RESIZE[((Math.round(Math.atan2(p.y - c.y, p.x - c.x) / (Math.PI / 4)) % 4) + 4) % 4];
