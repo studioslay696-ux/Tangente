@@ -63,6 +63,7 @@ function drawGeom(ctx, n, subs) {
       ctx.clip(out, 'evenodd'); setStroke(ctx, s, 2);
     } else setStroke(ctx, s);
     if (vary) { ctx.fillStyle = ctx.strokeStyle; ctx.fill(toPath2D(bandSubs(subs, s, closed && (s.align === 'inner' || s.align === 'outer') ? 2 : 1))); } else ctx.stroke(path);
+    const hs = arrowSubs(subs, s); if (hs.length) { ctx.fillStyle = ctx.strokeStyle; ctx.fill(toPath2D(hs)); } // pointes de flèche
     ctx.restore();
   }
 }

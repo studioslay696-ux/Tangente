@@ -27,6 +27,7 @@ const ICO = {
   vbrush: '<path d="M2.500 17.500c3 0 4.500-1.200 5-3.200.300-1.300-.700-2.300-2-2-1.700.400-2 2.500-3 5.200z"/><path d="M7.500 12.300L17 3l.500 .500-8.700 9.900"/>',
   veraser: '<path d="M7.500 16.500l-4-4L12 4l5.500 5.500-7 7z"/><path class="p" d="M7.500 16.500l-4-4 4-4 5.500 5.500-3 2.500z"/><path d="M10.500 16.500H17"/>',
   knife: '<path d="M3 17L14.500 5.500c1.500-1.500 3-1.500 3.500-1-.500 2-2 4.500-5 6.500L8.500 14"/><path d="M3 17l5.500-3"/>',
+  distort: '<path d="M3.500 5.500 15 3l1.500 14-12 -1.500z" stroke-dasharray="0"/><path d="M9 4.300 10 16.200M4 11l12.200-.6" opacity=".45"/><rect x="2" y="4" width="3" height="3" fill="currentColor"/><rect x="14.500" y="16" width="3" height="3" fill="currentColor"/>',
   width: '<path d="M2.500 10C7 9 11 6.500 17.500 6v8C11 13.500 7 11 2.500 10z"/><path d="M12.500 2.500v15M10.500 2.500h4M10.500 17.500h4"/>',
   heal: '<rect x="2.500" y="6.500" width="15" height="7" rx="3.500" transform="rotate(-45 10 10)"/><circle class="p" cx="10" cy="8.300" r=".9"/><circle class="p" cx="10" cy="11.700" r=".9"/><circle class="p" cx="8.300" cy="10" r=".9"/><circle class="p" cx="11.700" cy="10" r=".9"/>', crop: '<path d="M5.500 2.500v12h12M2.500 5.500h12v12"/>',
   marquee: '<rect x="3.5" y="4.5" width="13" height="11" stroke-dasharray="2.5 2.3"/>', lasso: '<path d="M6 13.500C2.500 12 2 8.500 4.500 6s8-3 11-1 2.500 6-.5 7.800-6 1.700-9 .7zM6 13.500c1.500.8 1.500 2.500-.5 3.500"/>', wand: '<path d="M4 16l7-7M13 3v3M13 10v3M8 6.500h3M15 6.500h3M9.500 3.500l1 1M16.500 10l-1-1M16.500 3.500l-1 1"/>', mask: '<rect x="3.500" y="4.500" width="13" height="11"/><circle class="p" cx="10" cy="10" r="3.300"/>',
@@ -113,6 +114,13 @@ const cssPaint = p => { if (!p) return 'transparent'; if (p.type === 'solid') re
 const chip = (paint, label, fn) => { const b = el('button', { class: 'pastille', type: 'button', 'aria-label': label, title: label }); b.style.setProperty('--c', cssPaint(paint)); b.addEventListener('click', () => fn(b)); return b; };
 
 // opts : { list(): peintures à modifier, grad: dégradés permis, prop, done(libellé) }
+// Supprimer une nuance globale : les objets qui l'utilisaient gardent sa couleur, détachée
+function deleteSwatch(id) {
+  const s = doc.swatches.find(q => q.id === id); if (!s) return;
+  const fix = o => { for (const k in o) { if (o[k] === '@' + s.id) o[k] = s.c; else if (o[k] && typeof o[k] === 'object') fix(o[k]); } };
+  fix(allLists(doc)); fix(doc.boards); if (doc.edit) fix(doc.edit.boards); [S.fill, S.stroke, S.brush].forEach(fix);
+  doc.swatches = doc.swatches.filter(q => q.id !== s.id); commit('Supprimer une nuance'); toast(`Nuance « ${s.name} » supprimée, les objets gardent sa couleur`);
+}
 function openPicker(anchor, { list, grad = false, prop = 'color', done, none }) {
   closePops(); const box = el('div', { class: 'pop couleur', role: 'dialog', 'aria-label': 'Couleur' }); let si = 0, H = null;
   const apply = (fn, l = 'Couleur') => { list().forEach(fn); done(l); };
@@ -149,8 +157,8 @@ function openPicker(anchor, { list, grad = false, prop = 'color', done, none }) 
       'EyeDropper' in window && ib('picker', 'Prélever une couleur à l’écran', async () => { try { const r = await new EyeDropper().open(); setC(r.sRGBHex.toUpperCase()); draw(); } catch { /* annulé */ } }),
       none && el('button', { class: 'btn', type: 'button', onclick: () => { none(); closePops(); } }, 'Aucun')), cmykRow(hex, h => { setC(h); draw(); }));
     kids2.push(el('div', {}, el('div', { style: 'display:flex;justify-content:space-between;align-items:center;margin-bottom:5px' }, el('span', { class: 'vide' }, sw ? `Nuance « ${sw.name} » : modifiée partout` : 'Nuances globales'),
-      sw ? el('button', { class: 'btn', type: 'button', onclick: () => { setC(hex, true); draw(); } }, 'Détacher') : ib('plus', 'Créer une nuance globale avec cette couleur', () => { const id = uid(); doc.swatches.push({ id, name: hex, c: hex }); setC('@' + id, true); draw(); })),
-      el('div', { class: 'nuances' }, doc.swatches.map(s => { const b = chip({ type: 'solid', color: s.c, opacity: 1 }, s.name, () => { setC('@' + s.id, true); H = null; draw(); }); b.setAttribute('aria-pressed', String(sw === s)); return b; }))));
+      sw ? el('span', { class: 'rangee', style: 'gap:4px' }, el('button', { class: 'btn', type: 'button', onclick: () => { setC(hex, true); draw(); } }, 'Détacher'), ib('trash', `Supprimer la nuance « ${sw.name} »`, () => { deleteSwatch(sw.id); draw(); })) : ib('plus', 'Créer une nuance globale avec cette couleur', () => { const id = uid(); doc.swatches.push({ id, name: hex, c: hex }); setC('@' + id, true); draw(); })),
+      el('div', { class: 'nuances' }, doc.swatches.map(s => { const b = chip({ type: 'solid', color: s.c, opacity: 1 }, s.name, () => { setC('@' + s.id, true); H = null; draw(); }); b.setAttribute('aria-pressed', String(sw === s)); b.title = `${s.name} (clic droit : supprimer)`; b.addEventListener('contextmenu', e => { e.preventDefault(); deleteSwatch(s.id); draw(); }); return b; }))));
     box.replaceChildren(...kids2);
   };
   draw(); document.body.append(box); placePop(box, anchor.getBoundingClientRect());
@@ -183,7 +191,7 @@ function openPalette() {
 $('#palette').addEventListener('click', e => { if (e.target === e.currentTarget) e.currentTarget.close(); });
 
 // ---------- Barre d'outils ----------
-const RAIL = { vec: ['select', 'direct', 'pen', 'curve', 'pencil', 'vbrush', 'veraser', 'line', 'rect', 'ellipse', 'polygon', 'star', 'text', 'builder', 'scissors', 'knife', 'width', 'gradient', 'mesh', 'picker'], neutre: ['board', 'crop', 'hand'], pix: ['marquee', 'lasso', 'wand', 'brush', 'eraser', 'heal', 'clone'] };
+const RAIL = { vec: ['select', 'direct', 'pen', 'curve', 'pencil', 'vbrush', 'veraser', 'line', 'rect', 'ellipse', 'polygon', 'star', 'text', 'builder', 'scissors', 'knife', 'width', 'distort', 'gradient', 'mesh', 'picker'], neutre: ['board', 'crop', 'hand'], pix: ['marquee', 'lasso', 'wand', 'brush', 'eraser', 'heal', 'clone'] };
 for (const [z, ids] of Object.entries(RAIL)) $('#outils').append(el('div', { class: z, role: 'group', 'aria-label': { vec: 'Outils vectoriels', neutre: 'Navigation', pix: 'Outils pixel' }[z] }, ids.map(id => el('button', { type: 'button', 'data-t': id, title: `${tools[id].name} (${tools[id].key.toUpperCase()})`, 'aria-label': tools[id].name, onclick: () => setTool(id) }, icon(id)))));
 const CMDICO = { undo: 'undo', redo: 'redo', newpixel: 'newpixel', adjust: 'adjust', group: 'group', clip: 'clip', mask: 'mask', del: 'trash', hist: 'close' };
 $('#rouvrir-histo').prepend(icon('up')); $('#rouvrir-histo').addEventListener('click', () => cmd('hist').run());
@@ -276,7 +284,7 @@ function docPanel() {
       num('L', b.w, v => e('w', Math.round(v)), { min: 1, max: 20000, key: 'w' + i, title: 'Largeur' }), num('H', b.h, v => e('h', Math.round(v)), { min: 1, max: 20000, key: 'h' + i, title: 'Hauteur' }), num('X', b.x, v => e('x', v), { key: 'x' + i }), num('Y', b.y, v => e('y', v), { key: 'y' + i })); })),
   gridPanel(),
   bloc('Nuances globales', ib('plus', 'Ajouter une nuance', () => { doc.swatches.push({ id: uid(), name: 'Nuance ' + (doc.swatches.length + 1), c: S.fill.type === 'solid' ? col(S.fill.color) : '#2B5FB3' }); commit('Nouvelle nuance'); }),
-    doc.swatches.length ? doc.swatches.map(s => { const G = () => doc.swatches.find(q => q.id === s.id); return el('div', { class: 'peinture' }, chip({ type: 'solid', color: s.c, opacity: 1 }, `Modifier ${s.name}`, a => openPicker(a, { list: () => [G()].filter(Boolean), prop: 'c', done: () => commit('Modifier une nuance globale', 'nu' + s.id) })), el('input', { class: 'texte', value: s.name, 'aria-label': 'Nom de la nuance', onchange: e => { G().name = e.target.value || s.c; commit('Renommer une nuance'); } }), ib('minus', `Supprimer ${s.name}`, () => { const fix = o => { for (const k in o) { if (o[k] === '@' + s.id) o[k] = s.c; else if (o[k] && typeof o[k] === 'object') fix(o[k]); } }; fix(allLists(doc)); fix(doc.boards); if (doc.edit) fix(doc.edit.boards); [S.fill, S.stroke, S.brush].forEach(fix); doc.swatches = doc.swatches.filter(q => q.id !== s.id); commit('Supprimer une nuance'); })); }) : el('p', { class: 'vide' }, 'Une nuance modifiée ici change dans tous les objets qui l’utilisent.')),
+    doc.swatches.length ? doc.swatches.map(s => { const G = () => doc.swatches.find(q => q.id === s.id); return el('div', { class: 'peinture' }, chip({ type: 'solid', color: s.c, opacity: 1 }, `Modifier ${s.name}`, a => openPicker(a, { list: () => [G()].filter(Boolean), prop: 'c', done: () => commit('Modifier une nuance globale', 'nu' + s.id) })), el('input', { class: 'texte', value: s.name, 'aria-label': 'Nom de la nuance', onchange: e => { G().name = e.target.value || s.c; commit('Renommer une nuance'); } }), ib('minus', `Supprimer ${s.name}`, () => deleteSwatch(s.id))); }) : el('p', { class: 'vide' }, 'Une nuance modifiée ici change dans tous les objets qui l’utilisent.')),
   ...defPanels(),
   bloc('Affichage', null, el('div', { style: 'display:grid;gap:7px' }, [['snap', 'Magnétisme'], ['rulers', 'Règles'], ['outline', 'Vue filaire']].map(([k, l]) => el('label', { class: 'case' }, el('input', { type: 'checkbox', checked: S[k], onchange: e => { S[k] = e.target.checked; refresh(); } }), l))))];
 }
@@ -291,7 +299,7 @@ function paintPanel(key, title, ns) {
         ref.length > 1 && i < ref.length - 1 && ib('up', 'Monter', () => { G().forEach(n => { const a = n[key]; if (a[i + 1]) [a[i], a[i + 1]] = [a[i + 1], a[i]]; }); commit('Réordonner'); }), ib(p.on === false ? 'eyeoff' : 'eye', p.on === false ? 'Afficher' : 'Masquer', () => ed(i, q => { q.on = p.on === false; }, 'Visibilité')), ib('minus', 'Retirer', () => { G().forEach(n => n[key].splice(i, 1)); commit('Retirer'); }));
       if (!st) return row;
       const tri = (k, opts) => el('div', { class: 'rangee' }, opts.map(([v, ic, l]) => ib(ic, l, () => ed(i, q => { q[k] = v; }, l), { on: p[k] === v })));
-      return el('div', { class: 'contour' }, row, el('div', { class: 'grille' }, num('Épaisseur', p.width, v => ed(i, q => { q.width = v; }, 'Épaisseur'), { min: 0, max: 1000, step: .5, key: 'ew' + i }), pick('Position du contour', p.align, [['center', 'Centré'], ['inner', 'Intérieur'], ['outer', 'Extérieur']], v => ed(i, q => { q.align = v; }, 'Position du contour')), tri('cap', [['butt', 'flat', 'Extrémité plate'], ['round', 'caprond', 'Extrémité ronde'], ['square', 'capcar', 'Extrémité carrée']]), tri('join', [['miter', 'jm', 'Angle pointu'], ['round', 'jr', 'Angle rond'], ['bevel', 'jb', 'Angle biseauté']]), num('Tiret', p.dash?.[0] || 0, v => ed(i, q => { q.dash = v ? [v, q.dash?.[1] ?? v] : []; }, 'Pointillés'), { min: 0, key: 'da' + i }), num('Espace', p.dash?.[1] || 0, v => ed(i, q => { q.dash = [q.dash?.[0] || v, v]; }, 'Pointillés'), { min: 0, key: 'db' + i }), ns.some(VEC) && el('div', { class: 'large' }, brushButton(p, () => G()[0]?.strokes[i], (fn, l) => ed(i, fn, l))), ns.some(VEC) && el('div', { class: 'large' }, profileButton(p, () => G()[0]?.strokes[i], (fn, l) => ed(i, fn, l)))));
+      return el('div', { class: 'contour' }, row, el('div', { class: 'grille' }, num('Épaisseur', p.width, v => ed(i, q => { q.width = v; }, 'Épaisseur'), { min: 0, max: 1000, step: .5, key: 'ew' + i }), pick('Position du contour', p.align, [['center', 'Centré'], ['inner', 'Intérieur'], ['outer', 'Extérieur']], v => ed(i, q => { q.align = v; }, 'Position du contour')), tri('cap', [['butt', 'flat', 'Extrémité plate'], ['round', 'caprond', 'Extrémité ronde'], ['square', 'capcar', 'Extrémité carrée']]), tri('join', [['miter', 'jm', 'Angle pointu'], ['round', 'jr', 'Angle rond'], ['bevel', 'jb', 'Angle biseauté']]), num('Tiret', p.dash?.[0] || 0, v => ed(i, q => { q.dash = v ? [v, q.dash?.[1] ?? v] : []; }, 'Pointillés'), { min: 0, key: 'da' + i }), num('Espace', p.dash?.[1] || 0, v => ed(i, q => { q.dash = [q.dash?.[0] || v, v]; }, 'Pointillés'), { min: 0, key: 'db' + i }), ...headsUI(p, ed, i, ns.some(n => VEC(n) && geom(n).some(q => !q.closed))), ns.some(VEC) && el('div', { class: 'large' }, brushButton(p, () => G()[0]?.strokes[i], (fn, l) => ed(i, fn, l))), ns.some(VEC) && el('div', { class: 'large' }, profileButton(p, () => G()[0]?.strokes[i], (fn, l) => ed(i, fn, l)))));
     }) : el('p', { class: 'vide' }, st ? 'Aucun contour' : 'Aucun remplissage'));
 }
 function textPanel(n) {
@@ -433,3 +441,12 @@ function renderHist() {
   const pin = $('#epingle'); pin.replaceChildren(icon('pin')); pin.title = cur.pin ? 'Retirer l’épingle' : 'Épingler et nommer cet état'; pin.setAttribute('aria-label', pin.title); pin.setAttribute('aria-pressed', String(!!cur.pin));
 }
 $('#epingle').addEventListener('click', () => togglePin(hist.cur, true));
+// Réduire l'historique à sa barre de titre (sans le fermer), puis le redéplier ; le choix est retenu
+function setHistSmall(on) {
+  document.body.classList.toggle('histo-reduit', on); try { localStorage.setItem('tangente-histo-reduit', on ? '1' : ''); } catch { /* stockage indisponible */ }
+  const b = $('#reduire-histo'), t = on ? 'Déplier l’historique' : 'Réduire l’historique'; b.replaceChildren(icon(on ? 'up' : 'down')); b.title = t; b.setAttribute('aria-label', t); b.setAttribute('aria-expanded', String(!on));
+  refresh({ ui: false });
+}
+$('#reduire-histo').addEventListener('click', () => setHistSmall(!document.body.classList.contains('histo-reduit')));
+$('#histo .tete').addEventListener('dblclick', e => { if (!e.target.closest('button')) setHistSmall(!document.body.classList.contains('histo-reduit')); });
+setHistSmall((() => { try { return localStorage.getItem('tangente-histo-reduit') === '1'; } catch { return false; } })());

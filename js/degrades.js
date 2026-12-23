@@ -163,7 +163,7 @@ function remesh(p, rows, cols) {
 
 S.mesh = { rows: 3, cols: 3 };
 tools.mesh = {
-  name: 'Filet de dégradé', key: 'o', cursor: 'crosshair', help: 'Clique un objet pour y poser un filet. Glisse un nœud pour le déplacer, choisis sa couleur en haut.',
+  name: 'Filet de dégradé', key: 'shift+g', cursor: 'crosshair', help: 'Clique un objet pour y poser un filet. Glisse un nœud pour le déplacer, choisis sa couleur en haut.',
   target() { return selected().find(n => VEC(n) && n.fills); },
   meshOf(n) { return n?.fills.find(f => f.type === 'mesh' && isOn(f)); },
   world(n, p, q) { const { box, M } = gradPts(p, n); return app(M, { x: box.x + q.x * box.w, y: box.y + q.y * box.h }); },

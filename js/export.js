@@ -65,7 +65,7 @@ function svgOf(b, bg = true) {
     for (const s of n.strokes.filter(q => isOn(q) && q.width > 0)) {
       const br = brushOf(s); if (br && br.kind !== 'calli') { o += brushSvg(n, subs, s, br); continue; }
       const body2 = (k, x = '') => banded(s) ? `<path d="${toSvgD(bandSubs(subs, s, k, true), 3)}" ${fillA(s, n)}${x}/>` : `<path d="${d}" ${strokeA(s, n, k)}${x}/>`;
-      if (!closed || s.align === 'center') { o += body2(1); continue; }
+      if (!closed || s.align === 'center') { const hs = arrowSubs(subs, s); o += body2(1) + (hs.length ? `<path d="${toSvgD(hs)}" ${fillA(s, n)}/>` : ''); continue; }
       const id = nid('c');
       if (s.align === 'inner') { defs.push(`<clipPath id="${id}"><path d="${d}" clip-rule="${n.rule || 'nonzero'}"/></clipPath>`); o += body2(2, ` clip-path="url(#${id})"`); }
       else { const q = subsBounds(subs), m = strokeMax(s) * 12; defs.push(`<mask id="${id}" maskUnits="userSpaceOnUse" x="${f(q.x - m)}" y="${f(q.y - m)}" width="${f(q.w + 2 * m)}" height="${f(q.h + 2 * m)}"><rect x="${f(q.x - m)}" y="${f(q.y - m)}" width="${f(q.w + 2 * m)}" height="${f(q.h + 2 * m)}" fill="#fff"/><path d="${d}"${rule} fill="#000"/></mask>`); o += body2(2, ` mask="url(#${id})"`); }

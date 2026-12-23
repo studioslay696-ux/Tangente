@@ -326,3 +326,6 @@ dialog.atelier { width: min(860px, calc(100vw - 24px)); max-height: calc(100vh -
 /* Champs numériques : glisser sur la valeur pour l'ajuster */
 .champ input:not(:focus) { cursor: ew-resize; }
 body.scrub, body.scrub * { cursor: ew-resize !important; user-select: none; }
+/* Historique réduit à sa barre de titre */
+.histo-reduit #arbre { display: none; }
+.histo-reduit #histo .tete { cursor: default; }

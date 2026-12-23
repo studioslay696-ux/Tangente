@@ -88,6 +88,7 @@ function drawOverlay(ctx, W, H) {
   if (S.tool === 'select' && sel.length && !S.editing) drawFrame(ctx);
   drawAxis(ctx, W, H);
   if (['direct', 'pen', 'curve', 'scissors'].includes(S.tool)) sel.forEach(n => drawPoints(ctx, n));
+  if (S.tool === 'direct' && !D) drawCornerWidgets(ctx);
   if (S.scope) { const b = bounds(nodeOf(S.scope)); if (b) { ctx.strokeStyle = BLEU; ctx.setLineDash([2, 4]); const a = toScr(b); ctx.strokeRect(a.x - 6, a.y - 6, b.w * S.view.z + 12, b.h * S.view.z + 12); ctx.setLineDash([]); } }
   ctx.strokeStyle = '#D6249F'; snapLines.forEach(l => line(ctx, toScr(l[0]), toScr(l[1])));
   tools[S.tool].overlay?.(ctx);
@@ -429,8 +430,9 @@ tools.direct = {
     }
     return null;
   },
-  hover(p, s) { return this.pick(s) ? 'move' : 'default'; },
+  hover(p, s) { return cornerHit(s) ? 'pointer' : this.pick(s) ? 'move' : 'default'; },
   down(e, p, s) {
+    const cw = cornerHit(s); if (cw) { D = { mode: 'corner', w: cw }; return; }
     const k = this.pick(s);
     if (k?.t === 'handle') { D = { mode: 'handle', h: k.h }; return; }
     if (k?.t === 'pt') {
@@ -454,6 +456,7 @@ tools.direct = {
   },
   move(e, p) {
     if (!D) return; D.did = true;
+    if (D.mode === 'corner') { cornerDrag(D.w, p); refresh({ ui: false }); return; }
     if (D.mode === 'handle') { const { h } = D; let q = e.shiftKey ? con45(h.p, p) : p; setHandle(h.p, h.side, { x: q.x - h.p.x, y: q.y - h.p.y }, e.altKey); solveAll(new Set(), h); hint(`${round(dist(h.p, q), 1)} à ${round(-Math.atan2(q.y - h.p.y, q.x - h.p.x) * 180 / Math.PI, 1)}°`); }
     else if (D.mode === 'pts') {
       let q = e.shiftKey ? con45(D.p0, p) : p; const t = snapPt({ x: D.ref.x + q.x - D.p0.x, y: D.ref.y + q.y - D.p0.y }, e), dx = t.x - D.ref.x, dy = t.y - D.ref.y;
@@ -478,7 +481,7 @@ tools.direct = {
   up() {
     const d = D; D = null; snapLines = []; hint(); if (!d) return;
     if (d.mode === 'marquee') { if (!d.did) setSel([]); refresh(); return; }
-    if (d.did) commit({ handle: 'Régler une poignée', pts: 'Déplacer des points', bend: 'Courber un segment' }[d.mode]);
+    if (d.did) commit({ handle: 'Régler une poignée', pts: 'Déplacer des points', bend: 'Courber un segment', corner: 'Arrondir un coin' }[d.mode]);
   },
   overlay: ctx => tools.select.overlay(ctx),
 };
