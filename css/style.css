@@ -286,3 +286,8 @@ dialog label:not(.case) { display: grid; gap: 4px; } dialog input:not([type]) { 
 }
 @media (max-width: 480px) { #zoom { display: none; } #barre { padding: 0 8px; } }
 @media (prefers-reduced-motion: reduce) { * { transition: none !important; } }
+
+/* Milieu vibrant (sélecteur de dégradé) */
+.vibrant { display: grid; gap: 6px; padding: 8px 0 2px; border-top: 1px solid var(--trait); margin-top: 4px; }
+.vibrant .rangee { gap: 6px; flex-wrap: wrap; align-items: center; } .vibrant strong { flex: 1; font-size: 13px; }
+.vibrant .curseur { display: grid; grid-template-columns: 64px 1fr; align-items: center; gap: 8px; } .vibrant .note { margin: 0; font-size: 12px; color: var(--gris); }

@@ -1,0 +1,224 @@
+// Dégradés avancés : milieu vibrant (OKLCH), filet de dégradé, mélange de deux objets.
+'use strict';
+
+// ---------- OKLCH ----------
+const okLch = h => { const [L, a, b] = toOk(col(h)); return [L, Math.hypot(a, b), (Math.atan2(b, a) * 180 / Math.PI + 360) % 360]; };
+const lchLin = ([L, C, H]) => { // OKLCH → sRGB linéaire, sans écrêtage
+  const a = C * Math.cos(H * Math.PI / 180), b = C * Math.sin(H * Math.PI / 180);
+  const l = (L + 0.3963377774 * a + 0.2158037573 * b) ** 3, m = (L - 0.1055613458 * a - 0.0638541728 * b) ** 3, s = (L - 0.0894841775 * a - 1.291485548 * b) ** 3;
+  return [4.0767416621 * l - 3.3077115913 * m + 0.2309699292 * s, -1.2684380046 * l + 2.6097574011 * m - 0.3413193965 * s, -0.0041960863 * l - 0.7034186147 * m + 1.707614701 * s];
+};
+// Couleur OKLCH ramenée dans l'écran en ne baissant que la chroma : teinte et clarté gardées
+function fromLch([L, C, H]) {
+  const inGamut = c => lchLin([L, c, H]).every(v => v >= -1e-4 && v <= 1 + 1e-4);
+  let c = C; if (!inGamut(c)) { let lo = 0, hi = C; for (let i = 0; i < 24; i++) { const m = (lo + hi) / 2; if (inGamut(m)) lo = m; else hi = m; } c = lo; }
+  const a = c * Math.cos(H * Math.PI / 180), b = c * Math.sin(H * Math.PI / 180); return fromOk([L, a, b]);
+}
+const maxChroma = (L, H) => { let lo = 0, hi = .4; for (let i = 0; i < 22; i++) { const m = (lo + hi) / 2; if (lchLin([L, m, H]).every(v => v >= -1e-4 && v <= 1 + 1e-4)) lo = m; else hi = m; } return lo; };
+
+// ---------- Milieu vibrant ----------
+// Le milieu d'un mélange direct perd de la chroma (il passe près du gris). On place un arrêt à mi-chemin dont la teinte
+// suit l'arc le plus court et dont la chroma reste celle des bornes : le dégradé tourne autour du gris au lieu de le traverser.
+function vibrantMid(c0, c1) {
+  const A = okLch(c0), B = okLch(c1); let dh = B[2] - A[2]; if (dh > 180) dh -= 360; if (dh < -180) dh += 360;
+  if (A[1] < .02) A[2] = B[2]; if (B[1] < .02) B[2] = A[2]; if (A[1] < .02 || B[1] < .02) dh = 0;
+  return fromLch([(A[0] + B[0]) / 2, Math.max(A[1], B[1]), (A[2] + dh / 2 + 360) % 360]);
+}
+// Ajoute (ou recentre) l'arrêt du milieu entre les deux arrêts qui encadrent la position voulue
+function addVibrant(p) {
+  const st = [...p.stops].sort((a, b) => a.o - b.o); if (st.length < 2) return -1;
+  let i = 0, gap = -1; for (let k = 0; k < st.length - 1; k++) if (st[k + 1].o - st[k].o > gap) { gap = st[k + 1].o - st[k].o; i = k; }
+  const a = st[i], b = st[i + 1], s = { o: round((a.o + b.o) / 2, 4), c: vibrantMid(a.c, b.c), a: ((a.a ?? 1) + (b.a ?? 1)) / 2 };
+  p.stops.push(s); return p.stops.length - 1;
+}
+// Arrêts voisins d'un arrêt (dans l'ordre des positions)
+const stopNeighbors = (p, s) => { const st = [...p.stops].sort((a, b) => a.o - b.o), i = st.indexOf(s); return i > 0 && i < st.length - 1 ? [st[i - 1], st[i + 1]] : null; };
+// Bloc du sélecteur : teinte et vivacité de l'arrêt choisi, en OKLCH ; « Équidistant » le replace au milieu de ses voisins
+function vibrantBloc(p, si, apply, draw, choose) {
+  const s = p.stops[si]; if (!s) return null; const nb = stopNeighbors(p, s), [L, C, H] = okLch(s.c), mx = Math.max(.01, maxChroma(L, H));
+  const setLch = (lch, l) => apply(z => { const q = z.stops?.[si]; if (q) q.c = fromLch(lch); }, l);
+  const hue = el('input', { type: 'range', class: 'teinte', min: 0, max: 359, step: 1, 'aria-label': 'Teinte de l’arrêt (OKLCH)', onpointerdown: holdUI }); hue.value = H;
+  hue.addEventListener('input', () => { setLch([L, C, +hue.value], 'Teinte du milieu'); vib.value = Math.round(Math.min(1, C / Math.max(.01, maxChroma(L, +hue.value))) * 100); });
+  hue.addEventListener('change', draw);
+  const vib = el('input', { type: 'range', min: 0, max: 100, step: 1, 'aria-label': 'Vivacité', onpointerdown: holdUI }); vib.value = Math.round(Math.min(1, C / mx) * 100);
+  vib.addEventListener('input', () => setLch([L, maxChroma(L, +hue.value) * vib.value / 100, +hue.value], 'Vivacité du milieu')); vib.addEventListener('change', draw);
+  return el('div', { class: 'vibrant' },
+    el('div', { class: 'rangee', style: 'justify-content:space-between' }, el('strong', {}, 'Milieu vibrant'),
+      el('button', { class: 'btn', type: 'button', onclick: () => { const k = addVibrant(p); apply(z => { if (z !== p) addVibrant(z); }, 'Milieu vibrant'); choose(k); } }, 'Ajouter un milieu'),
+      nb && el('button', { class: 'btn', type: 'button', title: 'Placer cet arrêt à égale distance de ses voisins', onclick: () => { apply(z => { const q = z.stops?.[si], n2 = q && stopNeighbors(z, q); if (n2) q.o = round((n2[0].o + n2[1].o) / 2, 4); }, 'Recentrer le milieu'); draw(); } }, 'Équidistant')),
+    el('label', { class: 'curseur' }, el('span', {}, 'Teinte'), hue), el('label', { class: 'curseur' }, el('span', {}, 'Vivacité'), vib),
+    el('p', { class: 'note' }, nb ? 'Tourne la teinte de cet arrêt : clarté gardée, couleur toujours affichable.' : 'Choisis un arrêt central, ou ajoute un milieu entre deux couleurs.'));
+}
+
+// ---------- Filet de dégradé ----------
+// Peinture { type: 'mesh', rows, cols, pts: [{ x, y, c }] } : (rows + 1) × (cols + 1) nœuds, rangée par rangée,
+// positions relatives à la boîte de l'objet (comme les dégradés). Surface de Catmull-Rom : elle passe par chaque nœud,
+// sans poignées à régler ; couleurs interpolées en OKLab, puis rendu par triangles ombrés (Gouraud).
+const MESH_SUB = 8;
+const meshAt = (p, i, j) => p.pts[clamp(j, 0, p.rows) * (p.cols + 1) + clamp(i, 0, p.cols)];
+const cr = (a, b, c, d, t) => { const t2 = t * t, t3 = t2 * t; return .5 * (2 * b + (c - a) * t + (2 * a - 5 * b + 4 * c - d) * t2 + (3 * b - a - 3 * c + d) * t3); };
+// Valeurs d'un nœud prolongées au-delà du bord par symétrie, pour que le bord reste une courbe douce
+function meshVals(p) {
+  const W = p.cols + 1, H = p.rows + 1, V = p.pts.map(q => [q.x, q.y, ...toOk(col(q.c))]);
+  return (i, j) => {
+    if (i >= 0 && i < W && j >= 0 && j < H) return V[j * W + i];
+    const ci = clamp(i, 0, W - 1), cj = clamp(j, 0, H - 1), a = V[cj * W + ci];
+    const ri = i < 0 ? Math.min(1, W - 1) : i >= W ? Math.max(0, W - 2) : ci, rj = j < 0 ? Math.min(1, H - 1) : j >= H ? Math.max(0, H - 2) : cj, b = V[rj * W + ri];
+    return a.map((v, k) => 2 * v - b[k]);
+  };
+}
+// Point de la surface aux paramètres (u, v), u ∈ [0, cols], v ∈ [0, rows] : [x, y, L, a, b]
+function meshEval(p, u, v, get = meshVals(p)) {
+  const i = Math.min(Math.floor(u), p.cols - 1), j = Math.min(Math.floor(v), p.rows - 1), s = u - i, t = v - j, rowsV = [];
+  for (let dj = -1; dj <= 2; dj++) { const a = get(i - 1, j + dj), b = get(i, j + dj), c = get(i + 1, j + dj), d = get(i + 2, j + dj); rowsV.push(a.map((_, k) => cr(a[k], b[k], c[k], d[k], s))); }
+  return rowsV[0].map((_, k) => cr(rowsV[0][k], rowsV[1][k], rowsV[2][k], rowsV[3][k], t));
+}
+const meshCache = new Map();
+function meshCanvas(p, W, H) {
+  const key = JSON.stringify([p.rows, p.cols, p.pts, p.opacity ?? 1, W, H]); let cv = meshCache.get(key);
+  if (cv) { meshCache.delete(key); meshCache.set(key, cv); return cv; }
+  cv = document.createElement('canvas'); cv.width = W; cv.height = H; const ctx = cv.getContext('2d'), img = ctx.createImageData(W, H), D = img.data, al = Math.round(255 * (p.opacity ?? 1));
+  const NU = p.cols * MESH_SUB, NV = p.rows * MESH_SUB, get = meshVals(p), G = [];
+  for (let b = 0; b <= NV; b++) for (let a = 0; a <= NU; a++) { const e = meshEval(p, a / MESH_SUB, b / MESH_SUB, get), rgb = hexRgb(fromOk([e[2], e[3], e[4]])); G.push([e[0] * W, e[1] * H, ...rgb]); }
+  const tri = (A, B, C) => {
+    const x0 = Math.max(0, Math.floor(Math.min(A[0], B[0], C[0]))), x1 = Math.min(W - 1, Math.ceil(Math.max(A[0], B[0], C[0]))), y0 = Math.max(0, Math.floor(Math.min(A[1], B[1], C[1]))), y1 = Math.min(H - 1, Math.ceil(Math.max(A[1], B[1], C[1])));
+    const den = (B[1] - C[1]) * (A[0] - C[0]) + (C[0] - B[0]) * (A[1] - C[1]); if (Math.abs(den) < 1e-9) return;
+    for (let y = y0; y <= y1; y++) for (let x = x0; x <= x1; x++) {
+      const px = x + .5, py = y + .5, w1 = ((B[1] - C[1]) * (px - C[0]) + (C[0] - B[0]) * (py - C[1])) / den, w2 = ((C[1] - A[1]) * (px - C[0]) + (A[0] - C[0]) * (py - C[1])) / den, w3 = 1 - w1 - w2;
+      if (w1 < -1e-3 || w2 < -1e-3 || w3 < -1e-3) continue; const o = (y * W + x) * 4;
+      D[o] = w1 * A[2] + w2 * B[2] + w3 * C[2]; D[o + 1] = w1 * A[3] + w2 * B[3] + w3 * C[3]; D[o + 2] = w1 * A[4] + w2 * B[4] + w3 * C[4]; D[o + 3] = al;
+    }
+  };
+  for (let b = 0; b < NV; b++) for (let a = 0; a < NU; a++) { const q = G[b * (NU + 1) + a], r = G[b * (NU + 1) + a + 1], s = G[(b + 1) * (NU + 1) + a], t = G[(b + 1) * (NU + 1) + a + 1]; tri(q, r, t); tri(q, t, s); }
+  ctx.putImageData(img, 0, 0); meshCache.set(key, cv); if (meshCache.size > 40) meshCache.delete(meshCache.keys().next().value); return cv;
+}
+// Taille du rendu : la résolution à l'écran (ou à l'export), par paliers pour profiter du cache
+function meshPaint(ctx, p, n, back = ID) {
+  const { box, M } = gradPts(p, n), T = ctx.getTransform(), F = mul(back, M), s = Math.sqrt(Math.abs((T.a * T.d - T.b * T.c) * (F[0] * F[3] - F[1] * F[2])));
+  const q = v => clamp(2 ** Math.ceil(Math.log2(Math.max(8, v))), 8, 1024), W = q(box.w * s), H = q(box.h * s), cv = meshCanvas(p, W, H);
+  const pat = ctx.createPattern(cv, 'no-repeat'); pat.setTransform(new DOMMatrix(mul(F, mul(mTrans(box.x, box.y), mScale(box.w / W, box.h / H))))); return pat;
+}
+const meshThumb = p => meshCanvas(p, 48, 32).toDataURL();
+
+// Couleur d'une peinture en un point du document (pour remplir un nouveau filet)
+function paintColorAt(f, n, w) {
+  if (!f) return '#FFFFFF'; if (f.type === 'solid') return col(f.color); if (f.type === 'mesh') return '#FFFFFF';
+  if (!isGrad(f)) return col(f.color || '#FFFFFF');
+  const { a, b } = gradPts(f, n), d = { x: b.x - a.x, y: b.y - a.y }, L2 = d.x * d.x + d.y * d.y || 1;
+  const t = f.type === 'linear' ? ((w.x - a.x) * d.x + (w.y - a.y) * d.y) / L2 : f.type === 'radial' ? dist(w, a) / Math.sqrt(L2) : (((Math.atan2(w.y - a.y, w.x - a.x) - Math.atan2(d.y, d.x)) / (2 * Math.PI)) % 1 + 1) % 1;
+  return stopsColor(f.stops, clamp(t, 0, 1));
+}
+function stopsColor(stops, t) {
+  const st = [...stops].sort((a, b) => a.o - b.o); if (t <= st[0].o) return col(st[0].c); if (t >= st.at(-1).o) return col(st.at(-1).c);
+  const i = st.findIndex(s => s.o >= t), a = st[i - 1], b = st[i], k = (t - a.o) / ((b.o - a.o) || 1), A = toOk(col(a.c)), B = toOk(col(b.c));
+  return fromOk(A.map((v, j) => lerp(v, B[j], k)));
+}
+const stopsAlpha = (stops, t) => { const st = [...stops].sort((a, b) => a.o - b.o); if (t <= st[0].o) return st[0].a ?? 1; if (t >= st.at(-1).o) return st.at(-1).a ?? 1; const i = st.findIndex(s => s.o >= t), a = st[i - 1], b = st[i]; return lerp(a.a ?? 1, b.a ?? 1, (t - a.o) / ((b.o - a.o) || 1)); };
+
+function newMesh(n, rows, cols) {
+  const src = n.fills.filter(isOn).at(-1), m = { type: 'mesh', rows, cols, pts: [], opacity: 1, on: true }, { box, M } = gradPts(m, n);
+  for (let j = 0; j <= rows; j++) for (let i = 0; i <= cols; i++) { const x = i / cols, y = j / rows; m.pts.push({ x, y, c: paintColorAt(src, n, app(M, { x: box.x + x * box.w, y: box.y + y * box.h })) }); }
+  return m;
+}
+// Changer le nombre de rangées ou de colonnes : les nouveaux nœuds sont pris sur la surface actuelle, l'aspect ne bouge pas
+function remesh(p, rows, cols) {
+  const get = meshVals(p), pts = [];
+  for (let j = 0; j <= rows; j++) for (let i = 0; i <= cols; i++) { const e = meshEval(p, i / cols * p.cols, j / rows * p.rows, get); pts.push({ x: e[0], y: e[1], c: fromOk([e[2], e[3], e[4]]) }); }
+  Object.assign(p, { rows, cols, pts });
+}
+
+S.mesh = { rows: 3, cols: 3 };
+tools.mesh = {
+  name: 'Filet de dégradé', key: 'o', cursor: 'crosshair', help: 'Clique un objet pour y poser un filet. Glisse un nœud pour le déplacer, choisis sa couleur en haut.',
+  target() { return selected().find(n => VEC(n) && n.fills); },
+  meshOf(n) { return n?.fills.find(f => f.type === 'mesh' && isOn(f)); },
+  world(n, p, q) { const { box, M } = gradPts(p, n); return app(M, { x: box.x + q.x * box.w, y: box.y + q.y * box.h }); },
+  hitPt(n, s) { const m = this.meshOf(n); if (!m) return -1; let b = -1, bd = matchMedia('(pointer: coarse)').matches ? 16 : 9; m.pts.forEach((q, i) => { const d = dist(toScr(this.world(n, m, q)), s); if (d < bd) { bd = d; b = i; } }); return b; },
+  hover(p, s) { return this.hitPt(this.target(), s) >= 0 ? 'move' : 'crosshair'; },
+  down(e, p, s) {
+    let n = this.target(), i = this.hitPt(n, s);
+    if (i >= 0) { S.meshPt = i; D = { n, i }; renderUI(); refresh({ ui: false }); return; }
+    const h = hitAt(p, { deep: true, list: doc.nodes });
+    if (!h || !VEC(h) || !h.fills) { if (!h) { setSel([]); S.meshPt = null; } else toast('Le filet se pose sur une forme ou un tracé'); return; }
+    if (h !== n) { setSel([h.id]); n = h; S.meshPt = null; }
+    if (!this.meshOf(n)) { n.fills = n.fills.filter(f => f.type !== 'mesh'); n.fills.push(newMesh(n, S.mesh.rows, S.mesh.cols)); S.meshPt = null; commit('Filet de dégradé'); }
+  },
+  move(e, p) {
+    if (!D) return; const m = this.meshOf(D.n); if (!m) return; const { box, M } = gradPts(m, D.n), l = app(inv(M), p), q = m.pts[D.i];
+    q.x = (l.x - box.x) / box.w; q.y = (l.y - box.y) / box.h; D.did = true; refresh({ ui: false });
+  },
+  up() { const d = D; D = null; if (d?.did) commit('Déplacer un nœud du filet'); },
+  overlay(ctx) {
+    const n = this.target(), m = this.meshOf(n); if (!m) return; const get = meshVals(m), W = (u, v) => { const e = meshEval(m, u, v, get); return toScr(this.world(n, m, { x: e[0], y: e[1] })); };
+    const curve = pts => { ctx.beginPath(); pts.forEach((q, k) => k ? ctx.lineTo(q.x, q.y) : ctx.moveTo(q.x, q.y)); ctx.stroke(); }, N = 16;
+    for (const [w, c] of [[3, 'rgba(255,255,255,.8)'], [1, BLEU]]) {
+      ctx.lineWidth = w; ctx.strokeStyle = c;
+      for (let j = 0; j <= m.rows; j++) curve(Array.from({ length: m.cols * N + 1 }, (_, k) => W(k / N, j)));
+      for (let i = 0; i <= m.cols; i++) curve(Array.from({ length: m.rows * N + 1 }, (_, k) => W(i, k / N)));
+    }
+    m.pts.forEach((q, i) => { const s = toScr(this.world(n, m, q)), on = i === S.meshPt; dot(ctx, s, on ? 8 : 6, '#fff', BLEU); dot(ctx, s, on ? 6 : 4, col(q.c), on ? BLEU : 'rgba(0,0,0,.25)'); });
+  },
+  opts() {
+    const n = this.target(), m = this.meshOf(n), re = () => renderUI(), o = [];
+    const rc = (k, l) => num(l, m ? m[k] : S.mesh[k], v => { v = Math.round(v); S.mesh[k] = v; const t = this.target(), q = this.meshOf(t); if (q) { remesh(q, k === 'rows' ? v : q.rows, k === 'cols' ? v : q.cols); S.meshPt = null; commit('Filet : ' + l.toLowerCase(), 'mesh' + k); } else re(); }, { min: 1, max: 12, key: 'mesh' + k });
+    o.push(rc('rows', 'Rangées'), rc('cols', 'Colonnes'));
+    if (!m) { o.push(el('span', { class: 'vide' }, n ? 'Clique l’objet pour poser le filet' : 'Clique l’objet à colorer')); return o; }
+    const q = m.pts[S.meshPt];
+    if (q) o.push(el('span', { class: 'vide' }, 'Nœud'), chip({ type: 'solid', color: q.c, opacity: 1 }, 'Couleur du nœud', a => openPicker(a, { list: () => { const t = this.meshOf(this.target()); return t?.pts[S.meshPt] ? [t.pts[S.meshPt]] : []; }, prop: 'c', done: l => commit(l, 'meshc' + S.meshPt) })));
+    else o.push(el('span', { class: 'vide' }, 'Clique un nœud pour choisir sa couleur'));
+    o.push(el('button', { class: 'btn', type: 'button', onclick: () => { const t = this.target(); t.fills = t.fills.filter(f => f.type !== 'mesh'); S.meshPt = null; commit('Retirer le filet'); } }, 'Retirer le filet'));
+    return o;
+  },
+};
+
+// ---------- Mélange de deux objets ----------
+const subArea = s => s.pts.reduce((a, p, i) => { const q = s.pts[(i + 1) % s.pts.length]; return a + p.x * q.y - q.x * p.y; }, 0) / 2;
+const subCenter = s => { const n = s.pts.length; return { x: s.pts.reduce((a, p) => a + p.x, 0) / n, y: s.pts.reduce((a, p) => a + p.y, 0) / n }; };
+// Même nombre de points : on coupe en deux le plus long segment du tracé qui en a le moins (la forme ne change pas)
+// Un tracé fermé reçoit au moins 8 points : un coin de rectangle peut alors trouver son vis-à-vis sur une ellipse.
+function equalize(a, b) {
+  const want = Math.max(a.pts.length, b.pts.length, a.closed ? 8 : 0);
+  for (const x of [a, b]) while (x.pts.length < want) { let bi = 0, bl = -1; for (let i = 0; i < segCount(x); i++) { const l = bezLen(seg(x, i)); if (l > bl) { bl = l; bi = i; } } insertPoint(x, bi, .5); }
+}
+// Pour un tracé fermé, le point de départ et le sens de B qui collent le mieux à A (sinon la forme se tord pendant le mélange)
+function alignSub(a, b) {
+  if (!a.closed || !b.closed) return b;
+  if (Math.sign(subArea(a)) !== Math.sign(subArea(b))) { b = clone(b); reverseSub(b); }
+  // comparaison des formes ramenées à la même taille : seule la disposition des points compte
+  const ca = subCenter(a), cb = subCenter(b), ba = subsBounds([a]), bb = subsBounds([b]), n = b.pts.length; let best = 0, bd = Infinity;
+  const na = p => ({ x: (p.x - ca.x) / (ba.w || 1), y: (p.y - ca.y) / (ba.h || 1) }), nb = p => ({ x: (p.x - cb.x) / (bb.w || 1), y: (p.y - cb.y) / (bb.h || 1) });
+  for (let r = 0; r < n; r++) { let d = 0; for (let i = 0; i < n; i++) { const p = na(a.pts[i]), q = nb(b.pts[(i + r) % n]); d += (p.x - q.x) ** 2 + (p.y - q.y) ** 2; } if (d < bd) { bd = d; best = r; } }
+  return { closed: true, pts: b.pts.map((_, i) => b.pts[(i + best) % n]) };
+}
+const okMix = (c0, c1, t) => { const A = toOk(col(c0)), B = toOk(col(c1)); return fromOk(A.map((v, j) => lerp(v, B[j], t))); };
+const asGrad = (p, like) => isGrad(p) ? p : { type: like.type, g: clone(like.g || { x0: 0, y0: .5, x1: 1, y1: .5 }), stops: [{ o: 0, c: col(p.color), a: 1 }, { o: 1, c: col(p.color), a: 1 }], opacity: p.opacity ?? 1, on: p.on };
+// Peinture intermédiaire : couleurs en OKLab, arrêts appariés sur l'ensemble des positions des deux dégradés, axe interpolé
+function mixPaint(a, b, t) {
+  if (!b) return clone(a);
+  if (a.type === 'solid' && b.type === 'solid') return { ...clone(a), color: okMix(a.color, b.color, t), opacity: lerp(a.opacity ?? 1, b.opacity ?? 1, t) };
+  if ((isGrad(a) || a.type === 'solid') && (isGrad(b) || b.type === 'solid')) {
+    const A = asGrad(a, isGrad(b) ? b : a), B = asGrad(b, A), os = [...new Set([...A.stops, ...B.stops].map(s => round(s.o, 4)))].sort((x, y) => x - y);
+    const ga = A.g || { x0: 0, y0: .5, x1: 1, y1: .5 }, gb = B.g || ga;
+    return { ...clone(a), type: t < .5 ? A.type : B.type, g: Object.fromEntries(['x0', 'y0', 'x1', 'y1'].map(k => [k, lerp(ga[k], gb[k], t)])),
+      stops: os.map(o => ({ o, c: okMix(stopsColor(A.stops, o), stopsColor(B.stops, o), t), a: lerp(stopsAlpha(A.stops, o), stopsAlpha(B.stops, o), t) })), opacity: lerp(a.opacity ?? 1, b.opacity ?? 1, t) };
+  }
+  return clone(t < .5 ? a : b);
+}
+function blendObjects(steps) {
+  const ns = sels().filter(VEC); if (ns.length !== 2) return toast('Sélectionne exactement deux formes ou tracés à mélanger');
+  const [A, B] = ns, ga = geom(A).filter(s => s.pts.length > 1).map(clone), gb = geom(B).filter(s => s.pts.length > 1).map(clone), k = Math.min(ga.length, gb.length);
+  if (!k) return toast('Ces objets n’ont pas de tracé à mélanger');
+  const pairs = [];
+  for (let i = 0; i < k; i++) { let a = ga[i], b = gb[i]; if (a.closed !== b.closed) { a = { ...a, closed: false }; b = { ...b, closed: false }; } equalize(a, b); pairs.push([a, alignSub(a, b)]); }
+  const out = [];
+  for (let s = 1; s <= steps; s++) {
+    const t = s / (steps + 1), L = (x, y) => lerp(x, y, t);
+    const subs = pairs.map(([a, b]) => ({ closed: a.closed, pts: a.pts.map((p, i) => { const q = b.pts[i]; return { ...P(L(p.x, q.x), L(p.y, q.y), p.k, L(p.ix, q.ix), L(p.iy, q.iy), L(p.ox, q.ox), L(p.oy, q.oy)) }; }) }));
+    const n = mkPath(subs, A.fills.map((f, i) => mixPaint(f, B.fills[i], t)), A.strokes.map((f, i) => { const m = mixPaint(f, B.strokes[i], t); if (B.strokes[i]) m.width = L(f.width, B.strokes[i].width); return m; }), `Étape ${s}`);
+    n.opacity = L(A.opacity ?? 1, B.opacity ?? 1); n.rule = A.rule || 'nonzero'; out.push(n);
+  }
+  const g = mkGroup([], 'Mélange'), at = lift(ns); g.children = [A, ...out, B]; at.insert(g); S.sel = new Set([g.id]); commit(`Mélange en ${steps} étapes`);
+  if (ga.length !== gb.length) toast('Les deux objets n’ont pas le même nombre de sous-tracés : seuls les premiers sont mélangés');
+}
+let blendSteps = 6;
+CMD.push(C('blend', 'Mélanger deux objets…', () => { if (sels().filter(VEC).length !== 2) return toast('Sélectionne exactement deux formes ou tracés à mélanger'); ask('Nombre d’étapes', blendSteps, v => { blendSteps = clamp(Math.round(v), 1, 200); blendObjects(blendSteps); }); }));

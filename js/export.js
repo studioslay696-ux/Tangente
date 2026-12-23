@@ -15,6 +15,10 @@ function svgOf(b, bg = true) {
       const inner = inside(() => { const s = list(patNodes(p.ref)); if (at.length === 1) return `<g transform="translate(${at[0].map(f).join(' ')})">${s}</g>`; defs.push(`<g id="${id}m">${s}</g>`); return at.map(([x, y]) => `<use href="#${id}m" x="${f(x)}" y="${f(y)}"/>`).join(''); }, '');
       defs.push(`<pattern id="${id}" patternUnits="userSpaceOnUse" width="${round(q.w, 5)}" height="${round(q.h, 5)}" patternTransform="${mat(mul(back, patMat(p, n)))}">${inner}</pattern>`); return [`url(#${id})`, p.opacity ?? 1];
     }
+    if (p.type === 'mesh') { // pas de filet en SVG : image du filet, placée dans la boîte de l'objet
+      const { box, M } = gradPts(p, n), W = clamp(Math.round(box.w * 2), 8, 2048), H = clamp(Math.round(box.h * 2), 8, 2048), id = nid('f');
+      defs.push(`<pattern id="${id}" patternUnits="userSpaceOnUse" width="${f(box.w)}" height="${f(box.h)}" patternTransform="${mat(mul(back, mul(M, mTrans(box.x, box.y))))}"><image width="${f(box.w)}" height="${f(box.h)}" preserveAspectRatio="none" href="${meshCanvas(p, W, H).toDataURL()}"/></pattern>`); return [`url(#${id})`, 1];
+    }
     const q = gradPts(p, n), a = app(back, q.a), z = app(back, q.b), id = nid('d'), st = gradStops(p).map(([o, h, al]) => `<stop offset="${f(o)}" stop-color="${h}"${al < 1 ? ` stop-opacity="${f(al)}"` : ''}/>`).join('');
     // SVG n'a pas de dégradé conique : il devient linéaire
     defs.push(p.type === 'radial' ? `<radialGradient id="${id}" gradientUnits="userSpaceOnUse" cx="${f(a.x)}" cy="${f(a.y)}" r="${f(dist(a, z))}">${st}</radialGradient>` : `<linearGradient id="${id}" gradientUnits="userSpaceOnUse" x1="${f(a.x)}" y1="${f(a.y)}" x2="${f(z.x)}" y2="${f(z.y)}">${st}</linearGradient>`);

@@ -226,7 +226,7 @@ const cmd = id => CMD.find(c => c.id === id);
 const MENUS = {
   Fichier: ['new', 'open', 'prev', 'save', '-', 'export', 'print'],
   Édition: ['undo', 'redo', '-', 'cut', 'copy', 'paste', 'pastein', 'dup', 'del', '-', 'all', 'samefill', 'samestroke'],
-  Objet: ['group', 'ungroup', 'clip', '-', 'symbol', 'symedit', 'symdetach', 'pattern', 'editdone', '-', 'brushart', 'brushpat', 'brushsca', '-', 'front', 'fwd', 'bwd', 'back', '-', 'fliph', 'flipv', '-', 'radial', 'mirror', 'grid', '-', 'textpath', 'outtext', 'outkeep', 'raster'],
+  Objet: ['group', 'ungroup', 'clip', '-', 'symbol', 'symedit', 'symdetach', 'pattern', 'editdone', '-', 'brushart', 'brushpat', 'brushsca', '-', 'blend', '-', 'front', 'fwd', 'bwd', 'back', '-', 'fliph', 'flipv', '-', 'radial', 'mirror', 'grid', '-', 'textpath', 'outtext', 'outkeep', 'raster'],
   Tracé: ['union', 'subtract', 'intersect', 'exclude', '-', 'flatten', 'outline', 'offset', '-', 'simplify', 'join', 'reverse', '-', 'lpeapply'],
   Calque: ['newpixel', 'adjust', '-', 'mask', 'maskinv', 'masksel', 'maskapply', 'maskdel', '-', 'pcopy', 'pcut'],
   Sélection: ['pall', 'pnone', 'pinv', '-', 'pgrow', 'pshrink', 'pfeather', 'psmooth', '-', 'player', 'pquick', 'ppath', '-', 'pfill', 'pcopy', 'pcut', 'mask'],

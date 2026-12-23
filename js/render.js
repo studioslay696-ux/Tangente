@@ -33,6 +33,7 @@ function gradPts(p, n) {
 function paintStyle(ctx, p, n, back = ID) {
   if (p.type === 'solid') return rgba(col(p.color), p.opacity ?? 1);
   if (p.type === 'pattern') return patPaint(ctx, p, n, back);
+  if (p.type === 'mesh') return meshPaint(ctx, p, n, back);
   const q = gradPts(p, n), a = app(back, q.a), b = app(back, q.b);
   const g = p.type === 'linear' ? ctx.createLinearGradient(a.x, a.y, b.x, b.y)
     : p.type === 'radial' ? ctx.createRadialGradient(a.x, a.y, 0, a.x, a.y, Math.max(0.01, dist(a, b)))
