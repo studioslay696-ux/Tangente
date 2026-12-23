@@ -246,6 +246,17 @@ input[type=range] { width: 100%; accent-color: var(--nature-texte); }
 .menu { padding: 5px; min-width: 210px; max-height: calc(100vh - 16px); overflow-y: auto; }
 .menu button { display: flex; justify-content: space-between; gap: 24px; width: 100%; padding: 5px 9px; border-radius: 3px; text-align: left; }
 .menu button:hover, .menu button:focus-visible, #res [aria-selected=true] { background: var(--bleu); color: #fff; outline: none; }
+.choix-police { display: flex; align-items: center; justify-content: space-between; gap: 6px; width: 100%; min-height: 30px; padding: 3px 8px; background: var(--champ); border-radius: 3px; box-shadow: inset 0 0 0 1px var(--trait); text-align: left; }
+.choix-police span:first-child { font-size: 15px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; } .choix-police .fleche { color: var(--gris); font-size: 11px; }
+.polices { width: min(300px, calc(100vw - 16px)); padding: 10px; display: grid; gap: 8px; } .polices .rangee { flex-wrap: wrap; gap: 6px; }
+.liste-polices { max-height: min(380px, calc(100vh - 160px)); overflow-y: auto; margin: 0 -4px; padding: 0 4px; }
+.liste-polices h4 { margin: 8px 4px 3px; font-size: 12px; font-weight: 500; color: var(--gris); }
+.liste-polices button { display: flex; align-items: baseline; justify-content: space-between; gap: 8px; width: 100%; padding: 5px 8px; border-radius: 3px; text-align: left; font-size: 17px; line-height: 1.25; }
+.liste-polices button span { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; } .liste-polices .g span { font-size: 14px; }
+.liste-polices small { font-size: 11px; color: var(--gris); flex: none; }
+.liste-polices button:hover, .liste-polices button:focus-visible { background: var(--creux); outline: none; }
+.liste-polices [aria-selected=true] { box-shadow: inset 3px 0 0 var(--bleu-clair); background: var(--creux); }
+.liste-polices .charge { opacity: .55; cursor: progress; }
 .menu kbd, #res kbd { font: inherit; opacity: .65; } .menu hr { border: 0; border-top: 1px solid var(--trait); margin: 5px 0; }
 .couleur { width: 276px; padding: 12px; display: grid; gap: 10px; }
 .sv { position: relative; height: 140px; border-radius: 3px; cursor: crosshair; touch-action: none; background: linear-gradient(transparent, #000), linear-gradient(90deg, #fff, hsl(var(--h) 100% 50%)); }

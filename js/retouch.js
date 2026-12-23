@@ -53,7 +53,9 @@ const faces = new Map(); let fontLib = null;
 // Dessin exact pour les polices du studio ; null si le navigateur simule le gras ou l'italique
 async function realFace(n) {
   fontLib ||= loadScript('vendor/opentype.min.js').then(() => loadScript('vendor/fontdata.js')); try { await fontLib; } catch { fontLib = null; return null; }
-  const set = window.FONTDATA[n.font]; if (!set || n.italic) return null;
+  const set = window.FONTDATA[n.font];
+  if (!set) { try { return (await userFace(n)) ?? null; } catch { return null; } } // police importée ou de l'ordinateur
+  if (n.italic) return null;
   const w = Object.keys(set).map(Number), t = n.weight, up = w.filter(x => x >= t), down = w.filter(x => x <= t).reverse();
   const pickW = t > 500 ? up[0] ?? down[0] : t < 400 ? down[0] ?? up[0] : up.find(x => x <= 500) ?? down[0] ?? up[0]; if (t >= 600 && pickW < 600) return null;
   const key = n.font + pickW; if (!faces.has(key)) faces.set(key, opentype.parse(Uint8Array.from(atob(set[pickW]), c => c.charCodeAt(0)).buffer)); return faces.get(key);

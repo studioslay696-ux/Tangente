@@ -6,7 +6,7 @@ const slug = s => s.normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/[^
 function download(blob, name) { const a = document.createElement('a'); a.href = URL.createObjectURL(blob); a.download = name; a.click(); setTimeout(() => URL.revokeObjectURL(a.href), 5000); }
 
 function svgOf(b, bg = true) {
-  const defs = []; let c = 0; const f = v => round(v, 3), nid = p => p + ++c;
+  const defs = [], usedFonts = new Set(); let c = 0; const f = v => round(v, 3), nid = p => p + ++c;
   const mat = M => `matrix(${M.map(v => round(v, 5)).join(' ')})`;
   const paint = (p, n, back = ID) => {
     if (p.type === 'solid') return [col(p.color), p.opacity ?? 1];
@@ -55,6 +55,7 @@ function svgOf(b, bg = true) {
     }
     if (n.type === 'pixel') { const cv = bitmaps.get(n.bmp)?.canvas; return cv ? wrap(n, `<image width="${f(n.w)}" height="${f(n.h)}" preserveAspectRatio="none" transform="${mat(n.m)}" href="${cv.toDataURL()}"/>`) : ''; }
     if (n.type === 'text') {
+      usedFonts.add(n.font);
       const T = `font-family="${esc(n.font)}" font-size="${f(n.size)}" font-weight="${n.weight}"${n.italic ? ' font-style="italic"' : ''}${n.track ? ` letter-spacing="${f(n.track / 1000 * n.size)}"` : ''}`, g = n.onPath && glyphsOnPath(n);
       const body = P2 => g ? g.map(q => `<text ${T} text-anchor="middle" transform="${mat(q.m)}" ${P2(inv(q.m))}>${esc(q.c)}</text>`).join('')
         : `<text ${T} transform="${mat(n.m)}" xml:space="preserve" ${P2(inv(n.m))}>${textLines(n).map((l, i) => `<tspan x="${f(lineX(n, l))}" y="${f(i * n.lh * n.size)}">${esc(l.t)}</tspan>`).join('')}</text>`;
@@ -79,6 +80,7 @@ function svgOf(b, bg = true) {
   }
   const body = list(bg && b.bg ? [{ ...mkShape('rect', b.x, b.y, b.w, b.h), fills: [{ type: 'solid', color: b.bg }] }, ...doc.nodes] : doc.nodes);
   const lut = lutDefs(defs.join('') + body); if (lut) defs.push(lut);
+  const css = usedFonts.size && globalThis.fontCss?.(usedFonts); if (css) defs.unshift(`<style>${css}</style>`); // polices importées intégrées
   return `<svg xmlns="http://www.w3.org/2000/svg" width="${b.w}" height="${b.h}" viewBox="${b.x} ${b.y} ${b.w} ${b.h}"><title>${esc(b.name)}</title>${defs.length ? `<defs>${defs.join('')}</defs>` : ''}${body}</svg>`;
 }
 
@@ -118,7 +120,7 @@ function printPdf() { exitEdit(); // l'impression du navigateur garde les tracé
 const b64 = blob => new Promise(r => { const f = new FileReader(); f.onload = () => r(f.result); f.readAsDataURL(blob); });
 async function saveFile() {
   endEdit?.(); const bm = await packBitmaps(), out = {}; for (const [id, b] of bm) out[id] = await b64(b);
-  download(new Blob([JSON.stringify({ format: 'tangente', version: 1, history: histData(), bitmaps: out })], { type: 'application/json' }), slug(doc.name) + '.tangente'); toast('Fichier enregistré avec tout son historique');
+  download(new Blob([JSON.stringify({ format: 'tangente', version: 1, history: histData(), bitmaps: out, fonts: packFonts() })], { type: 'application/json' }), slug(doc.name) + '.tangente'); toast('Fichier enregistré avec tout son historique');
 }
 const validDoc = d => d && Array.isArray(d.boards) && d.boards.length && Array.isArray(d.nodes) && Array.isArray(d.swatches) && Array.isArray(d.guides);
 async function importFile(file) {
@@ -127,13 +129,14 @@ async function importFile(file) {
     if (ext === 'tangente' || ext === 'json') {
       const j = JSON.parse(await file.text()); if (j.format !== 'tangente' || !validDoc(j.history?.nodes?.[j.history.cur]?.doc)) throw 0;
       const bm = await Promise.all(Object.entries(j.bitmaps || {}).filter(([, u]) => /^data:image\/png;base64,/.test(u)).map(async ([id, u]) => [id, new Blob([Uint8Array.from(atob(u.split(',')[1]), c => c.charCodeAt(0))], { type: 'image/png' })]));
-      await backup(); await openData(j.history, bm); saveSoon(); fitAll(); toast(`${doc.name} ouvert`); return;
+      await unpackFonts(j.fonts); await backup(); await openData(j.history, bm); saveSoon(); fitAll(); toast(`${doc.name} ouvert`); return;
     }
+    if (FONT_EXT.includes(ext)) { await importFontFile(file); return; }
     if (ext === 'psd' || ext === 'psb') { try { await importPsd(file); } catch (e) { toast(`Impossible d’ouvrir ${file.name} : ${e.message || 'fichier illisible'}.`); } return; }
     if (ext === 'svg' || file.type === 'image/svg+xml') { importSvg(await file.text(), file.name.replace(/\.svg$/i, '')); return; }
     const c = await blobCanvas(file), b = doc.boards[0], k = Math.min(1, b.w / c.width, b.h / c.height), w = c.width * k, h = c.height * k;
     const n = addNode(mkPixel(addBitmap(c), w, h, mTrans(b.x + (b.w - w) / 2, b.y + (b.h - h) / 2), file.name.replace(/\.\w+$/, '') || 'Image')); S.sel = new Set([n.id]); setTool('select'); commit('Importer une image');
-  } catch { toast(`Impossible de lire ${file.name}. Formats acceptés : .tangente, PSD, SVG, PNG, JPEG, WebP.`); }
+  } catch { toast(`Impossible de lire ${file.name}. Formats acceptés : .tangente, PSD, SVG, PNG, JPEG, WebP, et les polices TTF, OTF, WOFF, WOFF2.`); }
 }
 function importSvg(txt, name) {
   const root = paper.project.importSVG(txt, { insert: false, expandShapes: true, applyMatrix: true }); if (!root) throw 0;

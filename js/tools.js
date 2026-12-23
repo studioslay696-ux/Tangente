@@ -636,7 +636,7 @@ tools.text = {
   up() {
     const d = D; D = null; if (!d) return;
     if (d.edit) { setSel([d.edit.id]); editText(d.edit); return; }
-    const b = boxOf([d.p0, d.p]), box = b.w * S.view.z > 12, n = mkText(box ? b.x : d.p0.x, box ? b.y + 44 : d.p0.y, '', { bw: box ? b.w : null, fills: [newFill()] });
+    const b = boxOf([d.p0, d.p]), box = b.w * S.view.z > 12, n = mkText(box ? b.x : d.p0.x, box ? b.y + 44 : d.p0.y, '', { bw: box ? b.w : null, fills: [newFill()], ...(S.font ? { font: S.font } : {}) });
     if (S.fill.type !== 'solid') n.fills = [{ type: 'solid', color: '#17242E', opacity: 1, on: true }];
     addNode(n); setSel([n.id]); editText(n, true);
   },

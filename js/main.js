@@ -18,6 +18,7 @@ addEventListener('pagehide', () => { if (doc) { endEdit?.(); clearTimeout(saveTi
 (async () => {
   if (innerWidth < 900) document.body.classList.add('sans-histo');
   await Promise.all(['400 20px "Plex Cond"', '500 20px "Plex Cond"', '600 20px "Plex Cond"', '400 20px "Bricolage Grotesque"', '800 20px "Bricolage Grotesque"', '400 20px "Young Serif"'].map(f => document.fonts.load(f).catch(() => 0)));
+  await loadFontLib().catch(() => null); // polices importées : chargées avant le premier dessin
   let ok = false; try { ok = await restore(); } catch { /* sauvegarde illisible : on repart d'une page vierge */ }
   if (ok) setSaved('Enregistré'); else { doc = newDoc(); initHist('Document vide'); } // l'affiche d'exemple reste dans Fichier › Nouveau document
   hint(); fitAll();
