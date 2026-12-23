@@ -214,7 +214,7 @@ const CMD = [
   C('reverse', 'Inverser le sens', () => { const n = need(q => q.type === 'path', 'Sélectionne un tracé'); if (n.length) { n.forEach(q => { q.subs.forEach(reverseSub); flipStrokes(q); }); commit('Inverser le sens'); } }),
   C('rotr', 'Pivoter de 90° à droite', () => rotateSel(90), 'ctrl+alt+r'), C('rotl', 'Pivoter de 90° à gauche', () => rotateSel(-90), 'ctrl+alt+l'),
   C('fliph', 'Symétrie horizontale', () => flip('x')), C('flipv', 'Symétrie verticale', () => flip('y')),
-  C('radial', 'Répétition radiale', () => repeat('radial')), C('mirror', 'Symétrie vivante', () => repeat('mirror')), C('grid', 'Répétition en grille', () => repeat('grid')),
+  C('radial', 'Répétition radiale', () => repeat('radial')), C('mirror', 'Symétrie vivante (axe déplaçable)', () => repeat('mirror'), 'ctrl+shift+m'), C('grid', 'Répétition en grille', () => repeat('grid')),
   C('textpath', 'Texte sur tracé (ou détacher)', textOnPath),
   C('newpixel', 'Nouveau calque pixel', () => { const n = newPixelLayer(); S.sel = new Set([n.id]); commit('Nouveau calque pixel'); }, 'ctrl+shift+n'),
   C('adjust', 'Nouveau calque de réglage', addAdjust), C('raster', 'Pixelliser', rasterize),

@@ -86,6 +86,7 @@ function drawOverlay(ctx, W, H) {
   const sel = selected();
   for (const n of sel) { ctx.strokeStyle = colorOf(n); outlineNode(ctx, n); }
   if (S.tool === 'select' && sel.length && !S.editing) drawFrame(ctx);
+  drawAxis(ctx, W, H);
   if (['direct', 'pen', 'curve', 'scissors'].includes(S.tool)) sel.forEach(n => drawPoints(ctx, n));
   if (S.scope) { const b = bounds(nodeOf(S.scope)); if (b) { ctx.strokeStyle = BLEU; ctx.setLineDash([2, 4]); const a = toScr(b); ctx.strokeRect(a.x - 6, a.y - 6, b.w * S.view.z + 12, b.h * S.view.z + 12); ctx.setLineDash([]); } }
   ctx.strokeStyle = '#D6249F'; snapLines.forEach(l => line(ctx, toScr(l[0]), toScr(l[1])));
@@ -157,6 +158,42 @@ function hitFrame(s) {
   const c = toScr(hPos(f, [.5, .5]));
   for (const i of [0, 2, 4, 6]) if (dist(q[i], s) < 24 && dist(s, c) > dist(q[i], c)) return { f, kind: 'rotate', i };
   return null;
+}
+// ---------- Barre d'axe de la symétrie vivante ----------
+// Visible dès qu'une symétrie vivante est sélectionnée (ou qu'on édite dedans). On la glisse n'importe où (X et Y),
+// Maj la déplace seulement en travers de l'axe ; la pastille au bout la fait tourner (Maj : par 15°).
+const AXE = '#C2185B';
+function mirrorGroup() {
+  for (const id of [...S.sel, S.scope]) { if (!id) continue; for (let n = nodeOf(id); n; n = locate(n.id)?.parent) if (n.rep?.mode === 'mirror') return n; }
+  return null;
+}
+function axisGeom(g) { const a = g.rep.angle * Math.PI / 180, d = { x: Math.cos(a), y: Math.sin(a) }, c = toScr({ x: g.rep.cx, y: g.rep.cy }); return { c, d, k: { x: c.x + d.x * 64, y: c.y + d.y * 64 } }; }
+function axisHit(s) {
+  const g = mirrorGroup(); if (!g || S.tool === 'hand') return null; const { c, d, k } = axisGeom(g), tol = matchMedia('(pointer: coarse)').matches ? 14 : 7;
+  const mode = dist(s, k) < tol + 2 ? 'rotate' : Math.abs((s.x - c.x) * -d.y + (s.y - c.y) * d.x) < tol - 1 ? 'move' : null;
+  if (mode === 'move' && S.tool === 'select' && hitFrame(s)) return null; // les poignées du cadre passent avant la barre
+  return mode && { g, mode, rep0: { ...g.rep }, s0: s };
+}
+function axisMove(a, p, e) {
+  const r = a.g.rep, z = S.view.z;
+  if (a.mode === 'rotate') {
+    const c = { x: r.cx, y: r.cy }; let deg = Math.atan2(p.y - c.y, p.x - c.x) * 180 / Math.PI;
+    deg = e.shiftKey ? Math.round(deg / 15) * 15 : Math.abs(deg - Math.round(deg / 45) * 45) < 2.5 ? Math.round(deg / 45) * 45 : deg; // aimanté sur les 45° à 2,5° près
+    r.angle = round(((deg % 180) + 180) % 180, 2); hint(`Axe à ${String(r.angle).replace('.', ',')}°`);
+  } else {
+    const s = toScr(p); let dx = (s.x - a.s0.x) / z, dy = (s.y - a.s0.y) / z;
+    if (e.shiftKey) { const n = { x: -Math.sin(r.angle * Math.PI / 180), y: Math.cos(r.angle * Math.PI / 180) }, t = dx * n.x + dy * n.y; dx = n.x * t; dy = n.y * t; } // en travers de l'axe seulement
+    let q = { x: a.rep0.cx + dx, y: a.rep0.cy + dy }; if (!e.shiftKey) q = snapPt(q, e);
+    r.cx = round(q.x, 2); r.cy = round(q.y, 2); hint(`Axe en ${Math.round(r.cx)}, ${Math.round(r.cy)}`);
+  }
+  refresh({ ui: false });
+}
+function drawAxis(ctx, W, H) {
+  const g = mirrorGroup(); if (!g) return; const { c, d, k } = axisGeom(g), L = W + H;
+  ctx.save(); ctx.strokeStyle = AXE; ctx.lineWidth = 1.5; ctx.setLineDash([10, 4, 2, 4]);
+  line(ctx, { x: c.x - d.x * L, y: c.y - d.y * L }, { x: c.x + d.x * L, y: c.y + d.y * L }); ctx.setLineDash([]);
+  dot(ctx, c, 5, '#fff', AXE); dot(ctx, k, 6, AXE, '#fff');
+  ctx.strokeStyle = '#fff'; ctx.lineWidth = 1.4; ctx.beginPath(); ctx.arc(k.x, k.y, 2.6, -2.6, 1.6); ctx.stroke(); ctx.restore();
 }
 const ROT_CURSOR = `url("data:image/svg+xml,${encodeURIComponent('<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24"><g fill="none" stroke-linecap="round" stroke-linejoin="round"><path d="M18.5 9A7 7 0 1 0 19 14" stroke="#fff" stroke-width="4"/><path d="M19.5 4.5V9.5H14.5" stroke="#fff" stroke-width="4"/><path d="M18.5 9A7 7 0 1 0 19 14" stroke="#17242E" stroke-width="1.8"/><path d="M19.5 4.5V9.5H14.5" stroke="#17242E" stroke-width="1.8"/></g></svg>')}") 12 12, grab`;
 const RESIZE = ['ew-resize', 'nwse-resize', 'ns-resize', 'nesw-resize'];
@@ -804,7 +841,7 @@ function cancelDrag() { D = null; snapLines = []; revert(); if (S.sel.size) S.se
 // ---------- Événements du canevas ----------
 const keys = { space: false };
 const localPt = e => { const r = dessus.getBoundingClientRect(); return { x: e.clientX - r.left, y: e.clientY - r.top }; };
-const touches = new Map(); let pinch = null, panning = null, lastDown = { t: 0, x: 0, y: 0 }, rulerDrag = null;
+const touches = new Map(); let pinch = null, panning = null, lastDown = { t: 0, x: 0, y: 0 }, rulerDrag = null, axisDrag = null;
 dessus.addEventListener('pointerdown', e => {
   endEdit?.(); closePops(); document.activeElement?.blur?.();
   dessus.setPointerCapture(e.pointerId);
@@ -816,6 +853,7 @@ dessus.addEventListener('pointerdown', e => {
   if (e.button === 1 || (keys.space && !D)) { panning = { s, v: { ...S.view } }; dessus.style.cursor = 'grabbing'; return; }
   if (e.button !== 0) return;
   if (S.rulers && (s.x < RULER || s.y < RULER)) { if (s.x < RULER && s.y < RULER) return; rulerDrag = { axis: s.x < RULER ? 'x' : 'y', v: 0 }; doc.guides.push(rulerDrag); return; }
+  if (!e.altKey) { const ah = axisHit(s); if (ah) { axisDrag = ah; return; } }
   const now = performance.now(); const dbl = now - lastDown.t < 350 && Math.hypot(s.x - lastDown.x, s.y - lastDown.y) < 6; lastDown = { t: dbl ? 0 : now, ...s };
   e.dbl = dbl; tools[S.tool].down(e, p, s);
 });
@@ -826,6 +864,8 @@ dessus.addEventListener('pointermove', e => {
   if (panning) { S.view.x = panning.v.x + s.x - panning.s.x; S.view.y = panning.v.y + s.y - panning.s.y; refresh({ ui: false }); return; }
   if (rulerDrag) { rulerDrag.v = Math.round(rulerDrag.axis === 'x' ? p.x : p.y); hint(`Repère à ${rulerDrag.v}`); refresh({ ui: false }); return; }
   $('#pos').textContent = `${Math.round(p.x)}, ${Math.round(p.y)}`;
+  if (axisDrag) { axisMove(axisDrag, p, e); return; }
+  if (!e.buttons && !D && !keys.space) { const ah = axisHit(s); if (ah) { dessus.style.cursor = ah.mode === 'rotate' ? ROT_CURSOR : 'move'; return; } }
   if (e.buttons || D) tools[S.tool].move?.(e, p, s);
   else dessus.style.cursor = keys.space ? 'grab' : tools[S.tool].hover?.(p, s, e) ?? tools[S.tool].cursor;
 });
@@ -834,11 +874,12 @@ function release(e) {
   if (pinch) { if (!touches.size) { pinch = null; refresh(); } return; }
   if (panning) { panning = null; dessus.style.cursor = tools[S.tool].cursor; return; }
   const s = localPt(e), p = toDoc(s);
+  if (axisDrag) { const a = axisDrag; axisDrag = null; hint(); if (a.g.rep.cx !== a.rep0.cx || a.g.rep.cy !== a.rep0.cy || a.g.rep.angle !== a.rep0.angle) commit(a.mode === 'rotate' ? 'Tourner l’axe de symétrie' : 'Déplacer l’axe de symétrie'); return; }
   if (rulerDrag) { if ((rulerDrag.axis === 'x' ? s.x : s.y) < RULER) { doc.guides.pop(); refresh(); } else commit('Repère'); rulerDrag = null; hint(); return; }
   tools[S.tool].up?.(e, p, s);
 }
 dessus.addEventListener('pointerup', release);
-dessus.addEventListener('pointercancel', e => { touches.delete(e.pointerId); pinch = null; panning = null; if (D) cancelDrag(); });
+dessus.addEventListener('pointercancel', e => { touches.delete(e.pointerId); pinch = null; panning = null; if (axisDrag) { Object.assign(axisDrag.g.rep, axisDrag.rep0); axisDrag = null; refresh(); } if (D) cancelDrag(); });
 dessus.addEventListener('pointerleave', () => { if (!D) { tools[S.tool].s = null; refresh({ ui: false }); } });
 dessus.addEventListener('contextmenu', e => { e.preventDefault(); if (!S.sel.size) { const h = hitAt(toDoc(localPt(e))); if (h) setSel([h.id]); } openMenu(CONTEXT, e.clientX, e.clientY); });
 scene.addEventListener('wheel', e => {
