@@ -161,3 +161,41 @@ function cornerDrag(w, p) {
 function drawCornerWidgets(ctx) {
   for (const w of cornerWidgets()) { const s = toScr(w.at), c = toScr(w.p); ctx.save(); ctx.strokeStyle = BLEU; ctx.globalAlpha = .5; line(ctx, c, s); ctx.globalAlpha = 1; dot(ctx, s, 4.5, '#fff', BLEU); ctx.beginPath(); ctx.arc(s.x, s.y, 2, 0, 7); ctx.fillStyle = BLEU; ctx.fill(); ctx.restore(); }
 }
+
+// ---------- Jonctions entre lignes ----------
+// Deux bouts de tracés ouverts peuvent partager une jonction (p.j). Les lignes restent des objets séparés,
+// mais quand l'une bouge, les bouts reliés des autres suivent. doc.joints garde la dernière position de chaque
+// jonction : le bout qui s'en écarte est celui qu'on vient de bouger, les autres le rejoignent.
+function jointEnds() {
+  const m = new Map(), go = n => { if (n.children) n.children.forEach(go); if (n.type !== 'path') return;
+    n.subs.forEach(s => { if (s.closed || s.pts.length < 2) return; for (const p of [s.pts[0], s.pts.at(-1)]) if (p.j) { if (!m.has(p.j)) m.set(p.j, []); m.get(p.j).push(p); } }); };
+  doc.nodes.forEach(go); return m;
+}
+function solveJoints() {
+  if (!doc?.joints || !Object.keys(doc.joints).length) return;
+  const J = doc.joints, ends = jointEnds();
+  for (const j of Object.keys(J)) if (!ends.has(j)) delete J[j];
+  for (const [j, list] of ends) {
+    const ref = J[j], moved = ref ? list.find(p => Math.abs(p.x - ref.x) > 1e-7 || Math.abs(p.y - ref.y) > 1e-7) : list[0];
+    if (!moved) continue; list.forEach(p => { p.x = moved.x; p.y = moved.y; }); J[j] = { x: moved.x, y: moved.y };
+  }
+}
+function linkPoints(a, b) {
+  doc.joints ||= {}; const j = a.j || b.j || uid();
+  for (const old of [a.j, b.j]) if (old && old !== j) { jointEnds().get(old)?.forEach(p => { p.j = j; }); delete doc.joints[old]; }
+  a.j = b.j = j; b.x = a.x; b.y = a.y; doc.joints[j] = { x: a.x, y: a.y };
+}
+function unjoinSel() {
+  let k = 0; const go = n => { if (n.children) n.children.forEach(go); n.subs?.forEach(s => s.pts.forEach(p => { if (p.j) { delete p.j; k++; } })); };
+  sels().forEach(go); if (!k) return toast('Aucune ligne reliée dans la sélection');
+  solveJoints(); commit('Détacher les lignes'); toast('Lignes détachées : elles bougent de nouveau seules');
+}
+function drawJoints(ctx) {
+  if (!doc.joints || !Object.keys(doc.joints).length || !(S.tool === 'line' || S.sel.size)) return;
+  const ids = new Set(selected().map(n => n.id)), show = new Set();
+  const go = n => { if (n.children) n.children.forEach(go); if (n.type !== 'path' || (S.tool !== 'line' && !ids.has(n.id))) return; n.subs.forEach(s => { if (!s.closed) for (const p of [s.pts[0], s.pts.at(-1)]) if (p?.j) show.add(p.j); }); };
+  doc.nodes.forEach(go);
+  ctx.save(); ctx.lineWidth = 1.5; ctx.strokeStyle = BLEU; ctx.fillStyle = '#fff';
+  for (const j of show) { const q = doc.joints[j]; if (!q) continue; const s = toScr(q); ctx.beginPath(); ctx.arc(s.x, s.y, 4, 0, 7); ctx.fill(); ctx.stroke(); }
+  ctx.restore();
+}

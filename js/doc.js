@@ -52,7 +52,10 @@ const scopeList = () => (S.scope && nodeOf(S.scope)?.children) || doc.nodes;
 // Sélection dans l'ordre d'empilement (bas vers haut)
 const selected = () => { const o = []; if (S.sel.size) eachNode(n => { if (S.sel.has(n.id)) o.push(n); }); return o; };
 const leaves = (ns, o = []) => { ns.forEach(n => n.children ? leaves(n.children, o) : o.push(n)); return o; };
-const freshIds = n => { n.id = uid(); kids(n).forEach(freshIds); return n; };
+// Nouveaux identifiants pour une copie. Les jonctions de lignes : sans jm, la copie n'est reliée à rien ;
+// avec jm (partagé par toutes les copies d'une même opération), les copies restent reliées entre elles seulement.
+const freshJ = (p, jm) => { if (!p.j) return; if (!jm) { delete p.j; return; } if (!jm.has(p.j)) jm.set(p.j, uid()); p.j = jm.get(p.j); doc.joints ||= {}; };
+const freshIds = (n, jm = null) => { n.id = uid(); n.subs?.forEach(s => s.pts.forEach(p => freshJ(p, jm))); kids(n).forEach(k => freshIds(k, jm)); return n; };
 const isGrad = p => p.type === 'linear' || p.type === 'radial' || p.type === 'conic';
 const paintHex = p => !p ? '#17242E' : isGrad(p) ? col(p.stops[0].c) : p.color ? col(p.color) : '#17242E'; // une couleur unie représentative
 const isPixel = n => n.type === 'pixel' || n.type === 'adjust';
@@ -225,6 +228,7 @@ function initHist(label = 'Début') {
 let lastCommit = { key: null, t: 0 };
 const MAX_STATES = 32;
 function commit(label, key = null) {
+  globalThis.solveJoints?.(); // les lignes reliées suivent avant l'instantané
   const now = Date.now(), cur = hist.nodes[hist.cur];
   if (key && lastCommit.key === key && now - lastCommit.t < 900 && !cur.kids.length && cur.parent) {
     cur.doc = clone(doc); cur.t = now; cur.thumb = null;

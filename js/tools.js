@@ -26,6 +26,7 @@ const fitAll = () => fitBox(unionBox(doc.boards), vue.clientWidth < 700 ? 16 : 4
 
 let raf = 0, uiDirty = false;
 function refresh({ ui = true } = {}) {
+  if (doc) globalThis.solveJoints?.();
   uiDirty ||= ui;
   if (!raf) raf = requestAnimationFrame(() => {
     raf = 0; if (!doc) return; paint();
@@ -89,6 +90,7 @@ function drawOverlay(ctx, W, H) {
   drawAxis(ctx, W, H);
   if (['direct', 'pen', 'curve', 'scissors'].includes(S.tool)) sel.forEach(n => drawPoints(ctx, n));
   if (S.tool === 'direct' && !D) drawCornerWidgets(ctx);
+  drawJoints(ctx);
   if (S.scope) { const b = bounds(nodeOf(S.scope)); if (b) { ctx.strokeStyle = BLEU; ctx.setLineDash([2, 4]); const a = toScr(b); ctx.strokeRect(a.x - 6, a.y - 6, b.w * S.view.z + 12, b.h * S.view.z + 12); ctx.setLineDash([]); } }
   ctx.strokeStyle = '#D6249F'; snapLines.forEach(l => line(ctx, toScr(l[0]), toScr(l[1])));
   tools[S.tool].overlay?.(ctx);
@@ -595,44 +597,32 @@ tools.rect = shapeTool('rect', 'r'); tools.ellipse = shapeTool('ellipse', 'o'); 
 // Bouts libres des tracés ouverts, pour enchaîner et relier les lignes
 function lineEnds(skip) {
   const o = [], go = n => { if (n.hidden || n.locked) return; if (n.children) n.children.forEach(go); if (n.type !== 'path') return;
-    n.subs.forEach((s, si) => { if (s.closed || s.pts.length < 2) return; o.push({ n, si, first: true, p: s.pts[0] }); if (!(skip && skip.n === n && skip.si === si)) o.push({ n, si, first: false, p: s.pts.at(-1) }); }); };
+    n.subs.forEach((s, si) => { if (s.closed || s.pts.length < 2 || (skip && skip.n === n)) return; o.push({ n, si, first: true, p: s.pts[0] }, { n, si, first: false, p: s.pts.at(-1) }); }); };
   scopeList().forEach(go); return o;
 }
 function lineEndAt(s, skip) { let best = null, bd = matchMedia('(pointer: coarse)').matches ? 14 : 8; for (const e of lineEnds(skip)) { const d = dist(toScr(e.p), s); if (d < bd) { bd = d; best = e; } } return best; }
 tools.line = {
-  name: 'Ligne', key: 'l', cursor: 'crosshair', help: 'Maj : angles de 45°. Pars du bout d’une ligne pour la prolonger, finis sur un bout pour les relier.',
+  name: 'Ligne', key: 'l', cursor: 'crosshair', help: 'Maj : angles de 45°. Pars du bout d’une ligne ou finis dessus : les lignes restent séparées mais reliées.',
   hover(p, s) { this.hov = lineEndAt(s); refresh({ ui: false }); return 'crosshair'; },
   down(e, p, s) {
     snapT = snapTargets(); const end = lineEndAt(s);
-    if (end) { // on repart d'un bout existant : la nouvelle ligne prolonge ce tracé
-      const n = end.n, sub = n.subs[end.si]; if (end.first) { reverseSub(sub); if (n.subs.length === 1) flipStrokes(n); }
-      const a = sub.pts.at(-1); a.ox = a.oy = 0; sub.pts.push(P(a.x, a.y)); S.sel = new Set([n.id]); S.pts.clear(); D = { n, sub, si: end.si, p0: { x: a.x, y: a.y }, cont: true }; return;
-    }
-    p = snapPt(p, e); const n = addNode(mkPath([{ closed: false, pts: [P(p.x, p.y), P(p.x, p.y)] }], [], [newStroke()], 'Ligne')); S.sel = new Set([n.id]); S.pts.clear(); D = { n, sub: n.subs[0], si: 0, p0: p };
+    p = end ? { x: end.p.x, y: end.p.y } : snapPt(p, e); // depuis un bout existant : nouvelle ligne, reliée à ce bout
+    const n = addNode(mkPath([{ closed: false, pts: [P(p.x, p.y), P(p.x, p.y)] }], [], [newStroke()], 'Ligne')); S.sel = new Set([n.id]); S.pts.clear(); D = { n, sub: n.subs[0], si: 0, p0: p, from: end };
   },
   move(e, p, s) {
     if (!D) return; let q = e.shiftKey ? con45(D.p0, p) : snapPt(p, e); const t = D.sub.pts.at(-1);
-    const to = lineEndAt(s || toScr(p), { n: D.n, si: D.si }); D.to = to && !(to.n === D.n && to.si === D.si && !to.first) ? to : null; if (D.to && !e.shiftKey) q = { x: D.to.p.x, y: D.to.p.y }; t.x = q.x; t.y = q.y; hint(`${round(dist(D.p0, q), 1)} à ${round(-Math.atan2(q.y - D.p0.y, q.x - D.p0.x) * 180 / Math.PI, 1)}°`); refresh({ ui: false }); },
+    const to = lineEndAt(s || toScr(p), { n: D.n, si: D.si }); D.to = to; if (D.to && !e.shiftKey) q = { x: D.to.p.x, y: D.to.p.y }; t.x = q.x; t.y = q.y; hint(`${round(dist(D.p0, q), 1)} à ${round(-Math.atan2(q.y - D.p0.y, q.x - D.p0.x) * 180 / Math.PI, 1)}°`); refresh({ ui: false }); },
   up() {
-    if (!D) return; const { n, sub, to } = D; D = null; snapLines = []; hint();
-    if (dist(sub.pts.at(-1), sub.pts.at(-2)) < .5) { revert(); refresh(); return; }
-    let label = 'Ligne';
-    if (to && to.n === n && to.si === D_si(n, sub) && to.first && sub.pts.length > 3) { sub.pts.pop(); sub.closed = true; label = 'Fermer le tracé'; }
-    else if (to && !(to.n === n && to.si === D_si(n, sub))) { // relier à un autre tracé : ses points suivent, il disparaît
-      const other = to.n.subs[to.si], pts = to.first ? other.pts : [...other.pts].reverse();
-      if (!to.first) pts.forEach(q => { [q.ix, q.ox] = [q.ox, q.ix]; [q.iy, q.oy] = [q.oy, q.iy]; });
-      const last = sub.pts.at(-1); last.ox = pts[0].ox; last.oy = pts[0].oy; last.k = pts[0].k; sub.pts.push(...pts.slice(1));
-      to.n.subs.splice(to.si, 1); if (!to.n.subs.length) { const l = locate(to.n.id); l?.list.splice(l.i, 1); }
-      label = 'Relier des lignes';
-    }
-    commit(label); refresh();
+    if (!D) return; const { sub, to, from } = D; D = null; snapLines = []; hint();
+    if (dist(sub.pts.at(-1), sub.pts[0]) < .5) { revert(); refresh(); return; }
+    if (from) linkPoints(from.p, sub.pts[0]); if (to) linkPoints(to.p, sub.pts.at(-1));
+    commit(from || to ? 'Ligne reliée' : 'Ligne'); refresh();
   },
   overlay(ctx) {
     const e = D ? D.to : this.hov; if (!e) return; const s = toScr(e.p);
     ctx.save(); ctx.strokeStyle = BLEU; ctx.lineWidth = 2; ctx.beginPath(); ctx.arc(s.x, s.y, 7, 0, 7); ctx.stroke(); ctx.restore();
   },
 };
-const D_si = (n, sub) => n.subs.indexOf(sub);
 
 // Texte
 tools.text = {

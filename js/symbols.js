@@ -16,7 +16,7 @@ const allLists = d => [d.nodes, d.edit?.nodes, ...(d.symbols || []).flatMap(s =>
 const anyNode = id => { for (const l of allLists(doc)) { const r = locate(id, l); if (r) return r.node; } return null; };
 // Copie avec de nouveaux identifiants, en gardant les liens texte et tracé internes
 function freshAll(ns) {
-  const map = new Map(); const go = n => { const o = n.id; n.id = uid(); map.set(o, n.id); kids(n).forEach(go); }; ns.forEach(go);
+  const map = new Map(), jm = new Map(); const go = n => { const o = n.id; n.id = uid(); map.set(o, n.id); n.subs?.forEach(s => s.pts.forEach(p => freshJ(p, jm))); kids(n).forEach(go); }; ns.forEach(go);
   eachNode(n => { if (n.onPath && map.has(n.onPath)) n.onPath = map.get(n.onPath); }, ns); return ns;
 }
 // Une définition ne peut pas se contenir elle-même
