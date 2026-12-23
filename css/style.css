@@ -319,3 +319,6 @@ dialog.atelier { width: min(860px, calc(100vw - 24px)); max-height: calc(100vh -
 .sig-etat { margin: 0; padding: 10px 12px; border-radius: 4px; background: #F6D5D2; color: #7A1E14; font-weight: 600; } .sig-etat.ok { background: #D3EEDC; color: #14532D; }
 .sig-infos { display: grid; grid-template-columns: auto 1fr; gap: 6px 14px; margin: 0; } .sig-infos dt { color: var(--gris); } .sig-infos dd { margin: 0; } .sig-infos ol { margin: 0; padding-left: 18px; }
 @media (max-width: 700px) { .cap-corps, .mat-corps, .ct-corps { grid-template-columns: 1fr; } }
+/* Champs numériques : glisser sur la valeur pour l'ajuster */
+.champ input:not(:focus) { cursor: ew-resize; }
+body.scrub, body.scrub * { cursor: ew-resize !important; user-select: none; }

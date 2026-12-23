@@ -72,11 +72,31 @@ function num(label, val, fn, { min = -1e6, max = 1e6, step = 1, key = label, tit
   inp.addEventListener('focus', () => inp.select());
   inp.addEventListener('change', () => { const t = unit ? inp.value.replace(unit, '') : inp.value; set(calc(t, cur)); });
   inp.addEventListener('keydown', e => { if (e.key === 'Enter') inp.blur(); if (e.key === 'ArrowUp' || e.key === 'ArrowDown') { e.preventDefault(); set(cur + (e.key === 'ArrowUp' ? 1 : -1) * step * (e.shiftKey ? 10 : 1)); } });
-  const lab = el('span', { title: 'Glisse pour ajuster' }, label);
-  lab.addEventListener('pointerdown', e => {
-    e.preventDefault(); holdUI(); const x0 = e.clientX, v0 = cur; const mv = q => { const d = Math.round((q.clientX - x0) / 2); if (d || cur !== v0) set(round(v0 + d * step * (q.shiftKey ? 10 : 1), 3)); };
-    addEventListener('pointermove', mv); addEventListener('pointerup', () => removeEventListener('pointermove', mv), { once: true });
-  });
+  const lab = el('span', { title: 'Glisse pour ajuster (Maj : plus vite, Alt : plus fin)' }, label);
+  // Glisser sur l'étiquette ou sur la valeur : la souris est capturée (comme dans Blender), donc la valeur continue de
+  // monter ou descendre tant qu'on glisse, sans buter sur le bord de l'écran. Un simple clic sur la valeur la rend éditable.
+  const scrub = (e, onValue) => {
+    if (e.button !== 0 || (onValue && document.activeElement === inp)) return;
+    e.preventDefault(); holdUI(); const v0 = cur; let acc = 0, lastX = e.clientX, lastY = e.clientY, moved = false, locked = false;
+    const tgt = e.currentTarget, touch = e.pointerType !== 'mouse';
+    const mv = q => {
+      const dx = locked ? q.movementX : q.clientX - lastX, dy = locked ? q.movementY : q.clientY - lastY; lastX = q.clientX; lastY = q.clientY;
+      acc += dx - dy; // vers la droite ou vers le haut : augmente
+      if (!moved && Math.abs(acc) < 3) return;
+      if (!moved) { moved = true; document.body.classList.add('scrub'); if (!touch && tgt.requestPointerLock) { try { const r = tgt.requestPointerLock(); r?.catch?.(() => {}); } catch { /* refusé : glisser normal */ } } }
+      const k = q.shiftKey ? 10 : q.altKey ? .1 : 1, d = Math.trunc(acc / 2);
+      set(round(v0 + d * step * k, 3)); hint(inp.value);
+    };
+    const lk = () => { locked = document.pointerLockElement === tgt; };
+    const up = () => {
+      removeEventListener('pointermove', mv); removeEventListener('pointerup', up); removeEventListener('pointercancel', up); document.removeEventListener('pointerlockchange', lk);
+      document.body.classList.remove('scrub'); if (document.pointerLockElement) document.exitPointerLock();
+      if (moved) hint(); else if (onValue) { inp.focus(); setTimeout(() => inp.select()); } // après le clic, qui sinon replace le curseur
+    };
+    document.addEventListener('pointerlockchange', lk); addEventListener('pointermove', mv); addEventListener('pointerup', up); addEventListener('pointercancel', up);
+  };
+  lab.addEventListener('pointerdown', e => scrub(e, false));
+  inp.addEventListener('pointerdown', e => scrub(e, true));
   return el('div', { class: 'champ', title }, lab, inp);
 }
 function slider(label, val, fn, { min = 0, max = 100, step = 1, unit = '' } = {}) {
