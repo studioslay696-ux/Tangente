@@ -74,58 +74,129 @@ function distortLeaf(n, H, maxLen, skipped) {
     });
   });
 }
-S.distort = 'free';
+// ---------- Grille de déformation ----------
+// Une grille de nœuds (c colonnes × r lignes de cases). Chaque case est un quadrilatère ; un point y a des
+// coordonnées (u, v) entre 0 et 1, et suit sa case quand on en tire les nœuds (interpolation bilinéaire).
+const latAt = (L, i, j) => L.p[j * (L.c + 1) + i];
+function latBox(b, c, r) { const p = []; for (let j = 0; j <= r; j++) for (let i = 0; i <= c; i++) p.push({ x: b.x + b.w * i / c, y: b.y + b.h * j / r }); return { c, r, p }; }
+function latEval(L, { i, j, u, v }) {
+  const a = latAt(L, i, j), b = latAt(L, i + 1, j), c = latAt(L, i + 1, j + 1), d = latAt(L, i, j + 1);
+  return { x: (1 - u) * (1 - v) * a.x + u * (1 - v) * b.x + u * v * c.x + (1 - u) * v * d.x, y: (1 - u) * (1 - v) * a.y + u * (1 - v) * b.y + u * v * c.y + (1 - u) * v * d.y };
+}
+// Case et (u, v) d'un point : Newton dans chaque case, la plus proche gagne (un point hors grille est extrapolé)
+function latInv(L, p) {
+  let best = null, bd = Infinity;
+  for (let j = 0; j < L.r; j++) for (let i = 0; i < L.c; i++) {
+    const a = latAt(L, i, j), b = latAt(L, i + 1, j), c = latAt(L, i + 1, j + 1), d = latAt(L, i, j + 1); let u = .5, v = .5;
+    for (let k = 0; k < 12; k++) {
+      const q = latEval(L, { i, j, u, v }), fx = q.x - p.x, fy = q.y - p.y;
+      const ux = (1 - v) * (b.x - a.x) + v * (c.x - d.x), uy = (1 - v) * (b.y - a.y) + v * (c.y - d.y), vx = (1 - u) * (d.x - a.x) + u * (c.x - b.x), vy = (1 - u) * (d.y - a.y) + u * (c.y - b.y);
+      const det = ux * vy - uy * vx; if (Math.abs(det) < 1e-12) break;
+      const du = (fx * vy - fy * vx) / det, dv = (ux * fy - uy * fx) / det; u -= du; v -= dv; if (Math.abs(du) + Math.abs(dv) < 1e-10) break;
+    }
+    const r = latEval(L, { i, j, u, v }); if (!(dist(r, p) < 1e-4 * (1 + Math.abs(p.x) + Math.abs(p.y)))) continue; // Newton n'a pas abouti dans cette case
+    const out = Math.max(0, -u, u - 1) + Math.max(0, -v, v - 1);
+    if (out < bd) { bd = out; best = { i, j, u, v }; } if (out === 0) return best;
+  }
+  return best;
+}
+// Nouvelle finesse : les nœuds sont pris sur la grille actuelle, la déformation déjà faite ne bouge pas
+function latResample(L, c, r) {
+  const p = []; for (let j = 0; j <= r; j++) for (let i = 0; i <= c; i++) {
+    const U = i / c * L.c, V = j / r * L.r, ci = Math.min(L.c - 1, Math.floor(U)), cj = Math.min(L.r - 1, Math.floor(V)); p.push(latEval(L, { i: ci, j: cj, u: U - ci, v: V - cj }));
+  }
+  return { c, r, p };
+}
+// Ajouter une colonne et/ou une ligne qui passe par un point de la grille
+function latInsert(L, q, col, row) {
+  const N = { c: L.c + (col ? 1 : 0), r: L.r + (row ? 1 : 0), p: [] }, us = [], vs = [];
+  for (let i = 0; i <= L.c; i++) { us.push([i, 0]); if (col && i === q.i) us.push([i, q.u]); }
+  for (let j = 0; j <= L.r; j++) { vs.push([j, 0]); if (row && j === q.j) vs.push([j, q.v]); }
+  for (const [j, v] of vs) for (const [i, u] of us) { const ci = Math.min(L.c - 1, i), cj = Math.min(L.r - 1, j); N.p.push(latEval(L, { i: ci, j: cj, u: i > ci ? 1 : u, v: j > cj ? 1 : v })); }
+  return N;
+}
+const latCorners = L => [latAt(L, 0, 0), latAt(L, L.c, 0), latAt(L, L.c, L.r), latAt(L, 0, L.r)];
+const distortMap = (n, F) => {
+  n.subs.forEach(s => s.pts.forEach(p => {
+    const a = F(p), i = F({ x: p.x + p.ix, y: p.y + p.iy }), o = F({ x: p.x + p.ox, y: p.y + p.oy });
+    Object.assign(p, { x: a.x, y: a.y, ix: i.x - a.x, iy: i.y - a.y, ox: o.x - a.x, oy: o.y - a.y }); if (p.k === 's' || p.k === 'u') p.k = 'a';
+  }));
+};
+function distortAll(c, F) { if (c.type === 'group') c.children.forEach(k => distortAll(k, F)); else if (c.type === 'path') distortMap(c, F); }
+
+S.distort = 'free'; S.distGrid = { c: 1, r: 1 };
 tools.distort = {
   name: 'Déformation libre', key: 'shift+d', cursor: 'default',
-  help: 'Glisse un coin du cadre. Mode Perspective (ou Maj) : le coin voisin bouge en miroir. Entrée valide.',
+  help: 'Glisse un nœud de la grille. Double-clic sur un bord : ajoute une colonne ou une ligne de nœuds. Perspective (ou Maj) : le coin voisin bouge en miroir. Entrée valide.',
   stamp: () => [...S.sel].sort().join() + '@' + hist.cur,
-  quad() {
-    if (this.k !== this.stamp()) { const b = unionBox(selected().map(bounds)); this.q = b && b.w > 0 && b.h > 0 ? [{ x: b.x, y: b.y }, { x: b.x + b.w, y: b.y }, { x: b.x + b.w, y: b.y + b.h }, { x: b.x, y: b.y + b.h }] : null; this.k = this.stamp(); }
-    return this.q;
+  lat() {
+    if (this.k !== this.stamp()) { const b = unionBox(selected().map(bounds)); this.L = b && b.w > 0 && b.h > 0 ? latBox(b, S.distGrid.c, S.distGrid.r) : null; this.k = this.stamp(); }
+    return this.L;
   },
-  corner(s) { const q = this.quad(), tol = matchMedia('(pointer: coarse)').matches ? 16 : 9; return q ? q.findIndex(c => dist(toScr(c), s) < tol) : -1; },
-  hover(p, s) { return this.corner(s) >= 0 ? 'move' : 'default'; },
+  quad() { const L = this.lat(); return L && latCorners(L); },
+  node(s) { const L = this.lat(), tol = matchMedia('(pointer: coarse)').matches ? 16 : 9; if (!L) return -1; let bi = -1, bd = tol; L.p.forEach((c, i) => { const d = dist(toScr(c), s); if (d < bd) { bd = d; bi = i; } }); return bi; },
+  hover(p, s) { return this.node(s) >= 0 ? 'move' : 'default'; },
   down(e, p, s) {
-    const i = this.corner(s);
-    if (i >= 0) { D = { mode: 'corner', i, q0: this.q.map(c => ({ ...c })), p0: p }; return; }
+    const i = this.node(s), L = this.lat();
+    if (i >= 0) { D = { mode: 'node', i, L0: { ...L, p: L.p.map(c => ({ ...c })) }, p0: p }; return; }
+    if (e.dbl && L) { // double-clic : une colonne (bord haut ou bas), une ligne (bord gauche ou droit), ou les deux dans une case
+      const q = latInv(L, p); if (q && q.u >= -.02 && q.u <= 1.02 && q.v >= -.02 && q.v <= 1.02) {
+        const tol = 10 / S.view.z, a = latEval(L, { ...q, u: q.u, v: 0 }), b = latEval(L, { ...q, u: q.u, v: 1 }), c = latEval(L, { ...q, u: 0, v: q.v }), d = latEval(L, { ...q, u: 1, v: q.v });
+        const onH = Math.min(dist(p, a), dist(p, b)) < tol, onV = Math.min(dist(p, c), dist(p, d)) < tol;
+        q.u = clamp(q.u, .02, .98); q.v = clamp(q.v, .02, .98);
+        this.L = latInsert(L, q, onH || !onV, onV || !onH); S.distGrid = { c: this.L.c, r: this.L.r }; renderUI(); refresh(); return;
+      }
+    }
     const h = hitAt(p); if (h) setSel([h.id]); else setSel([]); this.k = null; refresh();
   },
   move(e, p) {
-    if (!D) return;
+    if (!D) return; const L0 = D.L0;
     if (!D.orig) { // premier mouvement : les formes deviennent des tracés, découpés assez finement
       if (dist(p, D.p0) * S.view.z < 2) return;
-      const b = unionBox(selected().map(bounds)), skipped = new Set(); D.max = Math.max(4, Math.hypot(b.w, b.h) / 10);
+      const b = unionBox(selected().map(bounds)), skipped = new Set(); D.max = Math.max(3, Math.hypot(b.w, b.h) / 10 / Math.max(L0.c, L0.r));
       selected().forEach(n => distortLeaf(n, [1, 0, 0, 0, 1, 0, 0, 0, 1], D.max, skipped));
       if (skipped.size) toast('Le texte, les images et les symboles ne se déforment pas : convertis-les d’abord en tracés');
-      D.orig = selected().map(clone);
+      D.orig = selected().map(clone); D.cache = new Map();
     }
-    const q = D.q0.map(c => ({ ...c })), t = snapPt(p, e), dx = t.x - D.q0[D.i].x, dy = t.y - D.q0[D.i].y;
-    q[D.i] = { x: t.x, y: t.y };
-    if (S.distort === 'persp' || e.shiftKey) { // perspective : le voisin sur le même bord bouge en miroir
-      const horiz = Math.abs(dx) >= Math.abs(dy), j = horiz ? [1, 0, 3, 2][D.i] : [3, 2, 1, 0][D.i];
-      q[D.i] = horiz ? { x: D.q0[D.i].x + dx, y: D.q0[D.i].y } : { x: D.q0[D.i].x, y: D.q0[D.i].y + dy };
-      q[j] = horiz ? { x: D.q0[j].x - dx, y: D.q0[j].y } : { x: D.q0[j].x, y: D.q0[j].y - dy };
+    const t = snapPt(p, e), o = L0.p[D.i], dx = t.x - o.x, dy = t.y - o.y, L = { ...L0, p: L0.p.map(c => ({ ...c })) };
+    const ci = [0, L0.c, (L0.c + 1) * (L0.r + 1) - 1, L0.r * (L0.c + 1)].indexOf(D.i), q0 = latCorners(L0);
+    let F;
+    if ((S.distort === 'persp' || e.shiftKey) && ci >= 0) { // perspective : le voisin sur le même bord bouge en miroir, toute la grille suit
+      const q = q0.map(c => ({ ...c })), horiz = Math.abs(dx) >= Math.abs(dy), j = horiz ? [1, 0, 3, 2][ci] : [3, 2, 1, 0][ci];
+      q[ci] = horiz ? { x: q0[ci].x + dx, y: q0[ci].y } : { x: q0[ci].x, y: q0[ci].y + dy };
+      q[j] = horiz ? { x: q0[j].x - dx, y: q0[j].y } : { x: q0[j].x, y: q0[j].y - dy };
+      const H = homog(q0, q); if (!H) return; L.p = L0.p.map(c => hApp(H, c)); F = c => hApp(H, c);
+    } else if (L0.c === 1 && L0.r === 1) { // une seule case : homographie, les droites restent droites
+      L.p[D.i] = { x: t.x, y: t.y }; const H = homog(q0, latCorners(L)); if (!H) return; F = c => hApp(H, c);
+    } else {
+      L.p[D.i] = { x: t.x, y: t.y };
+      F = c => { const k = c.x + ',' + c.y; let w = D.cache.get(k); if (!w) { w = latInv(L0, c); D.cache.set(k, w); } return w ? latEval(L, w) : c; };
     }
-    const H = homog(D.q0, q); if (!H) return; D.q = q; D.did = true;
-    D.orig.forEach(o => { const n = nodeOf(o.id); if (!n) return; const c = clone(o); distortLeaf(c, H, Infinity, new Set()); Object.assign(n, c); });
+    D.L = L; D.did = true;
+    D.orig.forEach(o => { const n = nodeOf(o.id); if (!n) return; const c = clone(o); distortAll(c, F); Object.assign(n, c); });
     refresh({ ui: false });
   },
   up() {
     const d = D; D = null; snapLines = []; if (!d?.did) return;
-    commit(S.distort === 'persp' ? 'Perspective' : 'Déformation libre'); this.q = d.q; this.k = this.stamp();
+    commit(S.distort === 'persp' ? 'Perspective' : 'Déformation libre'); this.L = d.L; this.k = this.stamp();
   },
   overlay(ctx) {
-    const q = this.quad(); if (!q) return; const s = q.map(toScr), H = homog([{ x: 0, y: 0 }, { x: 1, y: 0 }, { x: 1, y: 1 }, { x: 0, y: 1 }], q);
-    ctx.save(); ctx.strokeStyle = BLEU; ctx.lineWidth = 1;
-    if (H) { ctx.globalAlpha = .45; for (const t of [1 / 3, 2 / 3]) { line(ctx, toScr(hApp(H, { x: t, y: 0 })), toScr(hApp(H, { x: t, y: 1 }))); line(ctx, toScr(hApp(H, { x: 0, y: t })), toScr(hApp(H, { x: 1, y: t }))); } ctx.globalAlpha = 1; }
-    ctx.lineWidth = 1.5; ctx.beginPath(); s.forEach((p, i) => i ? ctx.lineTo(p.x, p.y) : ctx.moveTo(p.x, p.y)); ctx.closePath(); ctx.stroke();
-    s.forEach(p => { ctx.fillStyle = '#fff'; ctx.fillRect(p.x - 5, p.y - 5, 10, 10); ctx.strokeRect(p.x - 5, p.y - 5, 10, 10); });
+    const L = D?.L || this.lat(); if (!L) return; const s = L.p.map(toScr), at = (i, j) => s[j * (L.c + 1) + i];
+    ctx.save(); ctx.strokeStyle = BLEU;
+    if (L.c === 1 && L.r === 1) { const H = homog([{ x: 0, y: 0 }, { x: 1, y: 0 }, { x: 1, y: 1 }, { x: 0, y: 1 }], latCorners(L)); if (H) { ctx.globalAlpha = .4; ctx.lineWidth = 1; for (const t of [1 / 3, 2 / 3]) { line(ctx, toScr(hApp(H, { x: t, y: 0 })), toScr(hApp(H, { x: t, y: 1 }))); line(ctx, toScr(hApp(H, { x: 0, y: t })), toScr(hApp(H, { x: 1, y: t }))); } ctx.globalAlpha = 1; } }
+    for (let j = 0; j <= L.r; j++) for (let i = 0; i <= L.c; i++) { // bords de cases : plus épais sur le pourtour
+      const p = at(i, j); for (const [a, b] of [[i + 1, j], [i, j + 1]]) { if (a > L.c || b > L.r) continue; const edge = (j === b && (j === 0 || j === L.r)) || (i === a && (i === 0 || i === L.c)); ctx.lineWidth = edge ? 1.5 : 1; ctx.globalAlpha = edge ? 1 : .6; line(ctx, p, at(a, b)); }
+    }
+    ctx.globalAlpha = 1; ctx.lineWidth = 1.5; ctx.fillStyle = '#fff';
+    for (let j = 0; j <= L.r; j++) for (let i = 0; i <= L.c; i++) { const p = at(i, j), corner = (i === 0 || i === L.c) && (j === 0 || j === L.r); if (corner) { ctx.fillRect(p.x - 5, p.y - 5, 10, 10); ctx.strokeRect(p.x - 5, p.y - 5, 10, 10); } else { ctx.beginPath(); ctx.arc(p.x, p.y, 4, 0, 7); ctx.fill(); ctx.stroke(); } }
     ctx.restore();
   },
   opts() {
-    const re = () => renderUI();
+    const re = () => renderUI(), L = S.sel.size ? this.lat() : null;
+    const fine = (k, l) => num(l, L ? L[k] : S.distGrid[k], v => { v = clamp(Math.round(v), 1, 12); S.distGrid[k] = v; const M = this.lat(); if (M) { this.L = latResample(M, k === 'c' ? v : M.c, k === 'r' ? v : M.r); S.distGrid = { c: this.L.c, r: this.L.r }; } refresh(); }, { min: 1, max: 12, key: 'dg' + k });
     return [el('div', { class: 'seg' }, [['free', 'Libre'], ['persp', 'Perspective']].map(([v, l]) => el('button', { type: 'button', 'aria-pressed': String(S.distort === v), onclick: () => { S.distort = v; re(); } }, l))),
-      S.sel.size ? el('button', { class: 'btn', type: 'button', title: 'Repartir d’un cadre droit autour de la sélection', onclick: () => { this.k = null; refresh(); } }, 'Recadrer') : null,
+      fine('c', 'Colonnes'), fine('r', 'Lignes'),
+      S.sel.size ? el('button', { class: 'btn', type: 'button', title: 'Repartir d’une grille droite autour de la sélection', onclick: () => { this.k = null; refresh(); } }, 'Recadrer') : null,
       S.sel.size ? el('button', { class: 'btn plein', type: 'button', onclick: () => setTool('select') }, 'Valider') : el('span', { class: 'vide' }, 'Clique l’objet à déformer')].filter(Boolean);
   },
 };
