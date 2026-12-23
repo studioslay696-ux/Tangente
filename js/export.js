@@ -87,9 +87,9 @@ const EXP = { fmt: 'png', scale: 2, q: 90, bg: true };
 let expBlob = null, expRun = 0;
 async function buildExport() {
   const d = $('#export'), b = doc.boards.find(q => q.id === d.querySelector('[name=plan]').value) || doc.boards[0], run = ++expRun;
-  EXP.fmt = d.querySelector('[name=fmt]:checked').value; EXP.scale = +d.querySelector('[name=scale]').value; EXP.q = +d.querySelector('[name=q]').value; EXP.bg = d.querySelector('[name=bg]').checked;
+  EXP.fmt = d.querySelector('[name=fmt]:checked').value; EXP.scale = +d.querySelector('[name=scale]').value; EXP.q = +d.querySelector('[name=q]').value; EXP.bg = d.querySelector('[name=bg]').checked; EXP.sign = d.querySelector('[name=sign]').checked; const au = d.querySelector('[name=auteur]'); if (document.activeElement === au) localStorage.setItem('tangente-auteur', au.value.trim()); else au.value = localStorage.getItem('tangente-auteur') || '';
   const svg = EXP.fmt === 'svg', lossy = ['jpeg', 'webp', 'avif'].includes(EXP.fmt);
-  d.querySelector('.f-scale').hidden = svg; d.querySelector('.f-q').hidden = !lossy; d.querySelector('.f-q output').textContent = EXP.q;
+  d.querySelector('.f-scale').hidden = svg; d.querySelector('.f-q').hidden = !lossy; d.querySelector('.f-sign').hidden = EXP.fmt !== 'png'; d.querySelector('.f-auteur').hidden = EXP.fmt !== 'png' || !EXP.sign; d.querySelector('.f-q output').textContent = EXP.q;
   const big = Math.max(b.w, b.h) * EXP.scale > 12000 || b.w * b.h * EXP.scale ** 2 > 1.2e8, info = d.querySelector('.poids'), go = d.querySelector('[value=ok]');
   if (!svg && big) { expBlob = null; go.disabled = true; info.textContent = 'Trop grand pour le navigateur. Choisis une échelle plus petite.'; return; }
   const pv = d.querySelector('.apercu'), s = Math.min(280 / b.w, 280 / b.h, 1), t = renderBoard(b, s * devicePixelRatio, EXP.bg || EXP.fmt === 'jpeg' || EXP.fmt === 'tiff'); if (EXP.fmt === 'tiff') proofCanvas(t); t.style.width = b.w * s + 'px'; pv.replaceChildren(t);
@@ -97,11 +97,12 @@ async function buildExport() {
   await new Promise(r => setTimeout(r, 60)); if (run !== expRun) return; // laisse les réglages se stabiliser
   const cv = svg ? null : renderBoard(b, EXP.scale, EXP.bg || EXP.fmt === 'jpeg' || EXP.fmt === 'tiff');
   if (EXP.fmt === 'jpeg' && !b.bg) { const x = cv.getContext('2d'); x.setTransform(1, 0, 0, 1, 0, 0); x.globalCompositeOperation = 'destination-over'; x.fillStyle = '#fff'; x.fillRect(0, 0, cv.width, cv.height); }
-  const blob = svg ? new Blob([svgOf(b, EXP.bg)], { type: 'image/svg+xml' }) : EXP.fmt === 'tiff' ? tiffCmyk(cv, 72 * EXP.scale) : EXP.fmt === 'avif' ? await encodeAvif(cv, EXP.q).catch(() => null) : await new Promise(r => cv.toBlob(r, 'image/' + EXP.fmt, EXP.q / 100));
+  let blob = svg ? new Blob([svgOf(b, EXP.bg)], { type: 'image/svg+xml' }) : EXP.fmt === 'tiff' ? tiffCmyk(cv, 72 * EXP.scale) : EXP.fmt === 'avif' ? await encodeAvif(cv, EXP.q).catch(() => null) : await new Promise(r => cv.toBlob(r, 'image/' + EXP.fmt, EXP.q / 100));
   if (run !== expRun) return;
+  const signed = blob && EXP.fmt === 'png' && EXP.sign; if (signed) { blob = await signPng(blob, localStorage.getItem('tangente-auteur') || '').catch(() => blob); if (run !== expRun) return; }
   expBlob = blob; go.disabled = !blob;
   if (!blob) { info.textContent = EXP.fmt === 'avif' ? 'Ce navigateur ne peut pas créer cet AVIF. Essaie une échelle plus petite, ou WebP.' : 'Export impossible à cette taille.'; return; }
-  const kb = blob.size / 1024; info.textContent = `${svg ? `${b.w} × ${b.h}` : `${cv.width} × ${cv.height} px`}, ${kb < 1000 ? `${Math.max(1, Math.round(kb))} Ko` : `${(kb / 1024).toFixed(1).replace('.', ',')} Mo`}`;
+  const kb = blob.size / 1024; info.textContent = `${svg ? `${b.w} × ${b.h}` : `${cv.width} × ${cv.height} px`}, ${kb < 1000 ? `${Math.max(1, Math.round(kb))} Ko` : `${(kb / 1024).toFixed(1).replace('.', ',')} Mo`}${signed ? ', signé' : ''}`;
   d.dataset.nom = `${slug(doc.name)}${doc.boards.length > 1 ? '-' + slug(b.name) : ''}${!svg && EXP.scale !== 1 ? `@${EXP.scale}x` : ''}.${EXP.fmt === 'jpeg' ? 'jpg' : EXP.fmt === 'tiff' ? 'tif' : EXP.fmt}`;
 }
 function openExport() { endEdit?.(); exitEdit(); const d = $('#export'); d.querySelector('[name=plan]').replaceChildren(...doc.boards.map(b => new Option(b.name, b.id))); d.showModal(); buildExport(); }
