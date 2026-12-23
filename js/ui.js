@@ -360,6 +360,23 @@ $('#filtre').addEventListener('input', renderLayers);
 const CW = 74, RH = 54, MAX_PINS = 5; let histKey = '';
 const pinned = () => Object.values(hist.nodes).filter(n => n.pin).sort((a, b) => a.t - b.t);
 // Épingler : l'état n'est plus jamais effacé par le nettoyage. 5 au plus.
+// Supprimer un état de l'historique ; avec branch, toute sa suite part avec lui. Les états épinglés sont protégés.
+async function deleteState(id, branch = false) {
+  const n = hist.nodes[id]; if (!n) return;
+  const ids = [id]; if (branch) for (let i = 0; i < ids.length; i++) ids.push(...hist.nodes[ids[i]].kids);
+  if (Object.keys(hist.nodes).length - ids.length < 1) return toast('Il faut garder au moins un état');
+  if (ids.some(i => hist.nodes[i].pin)) return toast(branch ? 'Cette suite contient un état épinglé : retire d’abord son épingle' : 'Cet état est épinglé : retire d’abord son épingle');
+  if (ids.includes(hist.cur)) { // on quitte l'état supprimé : vers son parent, ou pour le premier, vers sa suite la plus récente
+    const to = n.parent ?? [...n.kids].sort((a, b) => hist.nodes[b].t - hist.nodes[a].t)[0]; await goTo(to);
+  }
+  if (!branch) dropState(id);
+  else {
+    const p = hist.nodes[n.parent]; p.kids = p.kids.filter(k => k !== id); if (p.next === id) p.next = p.kids.at(-1) ?? null;
+    ids.forEach(i => { delete hist.nodes[i]; });
+  }
+  histKey = ''; saveSoon(); refresh(); if ($('.pop.epingles')) openPins();
+  toast(ids.length > 1 ? `${ids.length} états supprimés` : 'État supprimé');
+}
 function togglePin(id, ask = false) {
   const n = hist.nodes[id]; if (!n) return;
   const end = () => { histKey = ''; saveSoon(); refresh(); if ($('.pop.epingles')) openPins(); };
@@ -405,6 +422,8 @@ function renderHist() {
     if (n.thumb) b.append(n.thumb); else seen.observe(b); els.push(b);
     const t = n.pin ? 'Retirer l’épingle' : 'Épingler cet état (il ne sera jamais effacé)';
     els.push(el('button', { type: 'button', class: `pin-etat${n.pin ? ' on' : ''}`, style: `left:${x + 38}px;top:${y + 2}px`, title: t, 'aria-label': t, 'aria-pressed': String(!!n.pin), onclick: () => togglePin(id) }, icon('pin')));
+    const ts = n.kids.length ? 'Supprimer cet état (Maj + clic : avec toute sa suite)' : 'Supprimer cet état';
+    els.push(el('button', { type: 'button', class: 'suppr-etat', style: `left:${x + 2}px;top:${y + 2}px`, title: ts, 'aria-label': ts, onclick: e => deleteState(id, e.shiftKey) }, icon('close')));
   }
   const left = box.scrollLeft, tp = box.scrollTop; seen.takeRecords(); box.replaceChildren(svg, ...els); box.style.height = Math.min(rows * RH + 18, 190) + 'px'; box.scrollLeft = left; box.scrollTop = tp;
   const c = pos[hist.cur], cx = 12 + c.x * CW, cy = c.y * RH; if (cx < box.scrollLeft + 20 || cx + CW > box.scrollLeft + box.clientWidth) box.scrollLeft = cx - box.clientWidth / 2; if (cy < box.scrollTop || cy + RH > box.scrollTop + box.clientHeight) box.scrollTop = cy - 10;
