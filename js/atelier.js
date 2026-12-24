@@ -78,8 +78,9 @@ function seamlessTile(src, cx, cy, frac, N = 256) {
 }
 
 // ---------- Vectorisation par couleurs ----------
-function vectorize(cv, k) {
-  const s = fitCanvas(cv, 420), W = s.width, H = s.height, d = pixels(s).data, pal = dominant(s, k); if (!pal.length) return null;
+// fond : la couleur principale devient un rectangle de fond (photo) ; sans fond, elle est tracée comme les autres (calque détouré)
+function vectorize(cv, k, max = 420, fond = true) {
+  const s = fitCanvas(cv, max), W = s.width, H = s.height, d = pixels(s).data, pal = dominant(s, k); if (!pal.length) return null;
   let lab = new Int16Array(W * H).fill(-1);
   for (let i = 0; i < W * H; i++) { if (d[i * 4 + 3] < 128) continue; const p = okFromRgb(d[i * 4], d[i * 4 + 1], d[i * 4 + 2]); let b = 0, bd = Infinity; pal.forEach((c, j) => { const v = okD(p, c.ok); if (v < bd) { bd = v; b = j; } }); lab[i] = b; }
   // filtre de majorité 3 × 3 : retire les pixels isolés qui feraient des centaines de petits tracés
@@ -87,7 +88,7 @@ function vectorize(cv, k) {
   for (let y = 0; y < H; y++) for (let x = 0; x < W; x++) { if (lab[y * W + x] < 0) continue; cnt.fill(0); for (let dy = -1; dy <= 1; dy++) for (let dx = -1; dx <= 1; dx++) { const v = lab[clamp(y + dy, 0, H - 1) * W + clamp(x + dx, 0, W - 1)]; if (v >= 0) cnt[v]++; } let b = lab[y * W + x]; cnt.forEach((v, j) => { if (v > cnt[b]) b = j; }); L2[y * W + x] = b; }
   lab = L2;
   const layers = pal.map((c, j) => {
-    if (j === 0) return { hex: c.hex, subs: [{ closed: true, pts: [P(0, 0), P(W, 0), P(W, H), P(0, H)] }] }; // la couleur principale sert de fond : pas de jour entre les zones
+    if (j === 0 && fond) return { hex: c.hex, subs: [{ closed: true, pts: [P(0, 0), P(W, 0), P(W, H), P(0, H)] }] }; // la couleur principale sert de fond : pas de jour entre les zones
     const m = newCanvas(W, H), x = m.getContext('2d'), im = x.createImageData(W, H); for (let i = 0; i < W * H; i++) if (lab[i] === j) im.data[i * 4 + 3] = 255; x.putImageData(im, 0, 0);
     return { hex: c.hex, subs: traceAlpha(m, .7) };
   }).filter(l => l.subs.length);
@@ -297,5 +298,23 @@ function verifyDialog() {
   i.click();
 }
 
+// Calque › Vectoriser le calque : une forme par couleur, posée exactement sur le dessin ; le calque pixel est masqué, pas supprimé
+function vectorizeLayer(k) {
+  const n = autoPixel(); if (!n) return toast('Aucun calque pixel à vectoriser');
+  const c = canvasOf(n), f = Math.min(1, 512 / Math.max(c.width, c.height)), t = newCanvas(Math.max(1, Math.round(c.width * f)), Math.max(1, Math.round(c.height * f))), tx = t.getContext('2d', { willReadFrequently: true });
+  tx.drawImage(c, 0, 0, t.width, t.height); const d = tx.getImageData(0, 0, t.width, t.height).data; let x0 = 1e9, y0 = 1e9, x1 = -1, y1 = -1, see = false;
+  for (let j = 0; j < t.height; j++) for (let i = 0; i < t.width; i++) { const a = d[(j * t.width + i) * 4 + 3]; if (a) { x0 = Math.min(x0, i); x1 = Math.max(x1, i); y0 = Math.min(y0, j); y1 = Math.max(y1, j); } if (a < 250) see = true; }
+  if (x1 < 0) return toast('Ce calque est vide');
+  // on recadre sur le dessin (pixels du calque, avec une petite marge) pour garder toute la finesse disponible
+  const q = 1 / f, cx = Math.max(0, Math.floor((x0 - 1) * q)), cy = Math.max(0, Math.floor((y0 - 1) * q)), cw = Math.min(c.width, Math.ceil((x1 + 2) * q)) - cx, ch = Math.min(c.height, Math.ceil((y1 + 2) * q)) - cy;
+  const crop = newCanvas(cw, ch); crop.getContext('2d').drawImage(c, -cx, -cy);
+  const r = vectorize(crop, k, 900, !see); if (!r) return toast('Ce calque est vide');
+  const sx = n.w / c.width, sy = n.h / c.height, M = mul(n.m, mul(mTrans(cx * sx, cy * sy), mScale(cw / r.W * sx, ch / r.H * sy)));
+  const kids = r.layers.map((l, i) => ({ ...mkPath(mapSubs(l.subs, M), [{ type: 'solid', color: l.hex, opacity: 1, on: true }], [], `Couleur ${i + 1}`), rule: 'evenodd' }));
+  if (!kids.length) return toast('Rien à vectoriser');
+  const g = mkGroup(kids, n.name + ' (vecteur)'), at = locate(n.id); at.list.splice(at.i + 1, 0, g); n.hidden = true;
+  S.sel = new Set([g.id]); setTool('select'); commit('Vectoriser le calque'); toast(`${kids.length} formes créées ; le calque pixel est masqué`);
+}
+CMD.push(C('vlayer', 'Vectoriser le calque…', () => { if (autoPixel()) ask('Nombre de couleurs (2 à 12)', 6, v => vectorizeLayer(clamp(Math.round(v), 2, 12))); else toast('Aucun calque pixel à vectoriser'); }));
 CMD.push(C('capture', 'Capturer depuis une photo…', () => captureDialog()), C('material', 'Matériau depuis une photo…', () => materialDialog()),
   C('contrast', 'Contraste et palettes…', () => contrastDialog()), C('verify', 'Vérifier une signature…', () => verifyDialog()));

@@ -233,7 +233,7 @@ const MENUS = {
   Édition: ['undo', 'redo', '-', 'cut', 'copy', 'paste', 'pastein', 'dup', 'del', '-', 'all', 'samefill', 'samestroke'],
   Objet: ['group', 'ungroup', 'clip', '-', 'symbol', 'symedit', 'symdetach', 'pattern', 'editdone', '-', 'brushart', 'brushpat', 'brushsca', '-', 'blend', 'contrast', '-', 'front', 'fwd', 'bwd', 'back', '-', 'rotr', 'rotl', 'fliph', 'flipv', '-', 'radial', 'mirror', 'grid', '-', 'textpath', 'outtext', 'outkeep', 'raster'],
   Tracé: ['union', 'subtract', 'intersect', 'exclude', '-', 'flatten', 'outline', 'offset', '-', 'simplify', 'join', 'unjoin', 'reverse', '-', 'lpeapply'],
-  Calque: ['newpixel', 'adjust', '-', 'mask', 'maskinv', 'masksel', 'maskapply', 'maskdel', '-', 'pcopy', 'pcut'],
+  Calque: ['newpixel', 'adjust', '-', 'mask', 'maskinv', 'masksel', 'maskapply', 'maskdel', '-', 'pcopy', 'pcut', 'vlayer'],
   Sélection: ['pall', 'pnone', 'pinv', '-', 'pgrow', 'pshrink', 'pfeather', 'psmooth', '-', 'player', 'pquick', 'ppath', '-', 'pclear', 'pclearout', 'pfill', 'pcopy', 'pcut', 'mask'],
   Affichage: ['zoomin', 'zoomout', 'fit', 'z100', 'fitsel', '-', 'wire', 'proof', 'gamut', 'snap', 'showgrid', 'rulers', 'noguides', '-', 'theme', 'hist', 'palette'],
 };
