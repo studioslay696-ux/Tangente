@@ -347,7 +347,7 @@ function addNode(n) { scopeList().push(n); return n; }
 
 // Sélection : déplacer, redimensionner, pivoter
 tools.select = {
-  name: 'Sélection', key: 'v', cursor: 'default', help: 'Double-clic pour entrer dans un groupe. Alt + glisser duplique.',
+  name: 'Sélection', key: 'v', cursor: 'default', help: 'Double-clic pour entrer dans un groupe. Alt + glisser duplique. Ctrl ou Maj sur une poignée : proportions gardées.',
   hover(p, s) { const h = hitFrame(s); return h ? frameCursor(h) : guideAt(s) && !hitAt(p) ? (guideAt(s).axis === 'x' ? 'col-resize' : 'row-resize') : 'default'; },
   down(e, p, s) {
     if (e.dbl) {
@@ -412,8 +412,9 @@ tools.select = {
 };
 function applyT(orig, T) { orig.forEach(o => { const n = nodeOf(o.id); if (!n) return; const c = clone(o); transform(c, T); Object.assign(n, c); }); }
 function scaleDrag(e, p) {
-  const { M, b } = D.f, [u, v] = HANDLES[D.i], o = D.orig[0], txt = D.orig.length === 1 && o.type === 'text';
-  if (D.f.M === ID || Math.abs(M[1]) < 1e-9) { p = snapPt(p, e); if (u === .5) snapLines = snapLines.filter(l => l[0].y === l[1].y); if (v === .5) snapLines = snapLines.filter(l => l[0].x === l[1].x); }
+  const { M, b } = D.f, [u, v] = HANDLES[D.i], o = D.orig[0], txt = D.orig.length === 1 && o.type === 'text', keep = e.shiftKey || e.ctrlKey || e.metaKey; // Maj ou Ctrl : proportions gardées
+  // Ctrl sert aux proportions : le magnétisme reste actif
+  if (D.f.M === ID || Math.abs(M[1]) < 1e-9) { p = snapPt(p, e.ctrlKey || e.metaKey ? { altKey: e.altKey } : e); if (u === .5) snapLines = snapLines.filter(l => l[0].y === l[1].y); if (v === .5) snapLines = snapLines.filter(l => l[0].x === l[1].x); }
   const q = app(inv(M), p), h = { x: b.x + b.w * u, y: b.y + b.h * v };
   const a = e.altKey ? { x: b.x + b.w / 2, y: b.y + b.h / 2 } : { x: b.x + b.w * (1 - u), y: b.y + b.h * (1 - v) };
   let sx = u === .5 || !b.w ? 1 : (q.x - a.x) / (h.x - a.x), sy = v === .5 || !b.h ? 1 : (q.y - a.y) / (h.y - a.y);
@@ -421,7 +422,7 @@ function scaleDrag(e, p) {
     const n = nodeOf(o.id), w = Math.max(o.size, b.w * Math.abs(sx)), c = clone(o); c.bw = w;
     const left = app(M, { x: u === 0 ? b.x + b.w - w : b.x, y: 0 }); c.m = [...M.slice(0, 4), left.x, left.y]; Object.assign(n, c); return;
   }
-  if (e.shiftKey || (txt && v !== .5)) { const k = u === .5 ? sy : v === .5 ? sx : Math.max(Math.abs(sx), Math.abs(sy)); sx = (u === .5 ? 1 : Math.sign(sx) || 1) * Math.abs(k); sy = (v === .5 ? 1 : Math.sign(sy) || 1) * Math.abs(k); }
+  if (keep || (txt && v !== .5)) { const k = u === .5 ? sy : v === .5 ? sx : Math.max(Math.abs(sx), Math.abs(sy)); sx = (u === .5 ? 1 : Math.sign(sx) || 1) * Math.abs(k); sy = (v === .5 ? 1 : Math.sign(sy) || 1) * Math.abs(k); }
   const lim = s => Math.abs(s) < 0.001 ? 0.001 : s;
   if (txt) { sx = Math.abs(sx); sy = Math.abs(sy); }
   applyT(D.orig, mul(M, mul(mScale(lim(sx), lim(sy), a), inv(M))));
