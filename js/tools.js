@@ -923,9 +923,21 @@ dessus.addEventListener('pointerup', release);
 dessus.addEventListener('pointercancel', e => { touches.delete(e.pointerId); pinch = null; panning = null; if (axisDrag) { Object.assign(axisDrag.g.rep, axisDrag.rep0); axisDrag = null; refresh(); } if (D) cancelDrag(); });
 dessus.addEventListener('pointerleave', () => { if (!D) { tools[S.tool].s = null; refresh({ ui: false }); } });
 dessus.addEventListener('contextmenu', e => { e.preventDefault(); if (!S.sel.size) { const h = hitAt(toDoc(localPt(e))); if (h) setSel([h.id]); } openMenu(CONTEXT, e.clientX, e.clientY); });
+// Ctrl + molette sur un outil qui a une taille (pinceaux pixel, gomme vectorielle, pinceau vectoriel, crayon) : la taille
+// change d'environ 10 % par cran. Les autres outils gardent Ctrl + molette pour zoomer.
+function sizeWheel(e) {
+  const t = S.tool, T = tools[t], f = Math.exp(-clamp(e.deltaY, -120, 120) * .001);
+  const slot = T?.px ? [S.brush, 'size', 1, 600, 'Taille'] : t === 'veraser' ? [S.verase, 'size', .5, 2000, 'Taille'] : t === 'vbrush' ? [S, 'vbWidth', .5, 500, 'Épaisseur'] : t === 'pencil' ? [S.stroke, 'width', .1, 500, 'Épaisseur'] : null;
+  if (!slot) return false;
+  const [o, k, lo, hi, label] = slot, v0 = o[k], v = clamp(f > 1 ? Math.max(v0 * f, v0 + (v0 < 10 ? .5 : 1)) : Math.min(v0 * f, v0 - (v0 < 10 ? .5 : 1)), lo, hi);
+  o[k] = v < 10 ? Math.round(v * 2) / 2 : Math.round(v);
+  hint(`${label} ${o[k]} px`); clearTimeout(sizeWheel.t); sizeWheel.t = setTimeout(() => hint(), 900);
+  refresh(); return true;
+}
 scene.addEventListener('wheel', e => {
   e.preventDefault();
   if (propWheel(e)) return; // pendant un glisser proportionnel : la molette règle le rayon
+  if (e.ctrlKey && sizeWheel(e)) return;
   if (e.shiftKey) { S.view.x -= e.deltaY || e.deltaX; } else if (Math.abs(e.deltaX) > 0 && !e.ctrlKey) { S.view.x -= e.deltaX; S.view.y -= e.deltaY; }
   else { zoomAt(Math.exp(-clamp(e.deltaY, -120, 120) * (e.ctrlKey ? .008 : .0022)), localPt(e)); }
   scene.querySelector('.saisie')?.place(); refresh();
