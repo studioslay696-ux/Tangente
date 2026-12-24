@@ -102,7 +102,9 @@ const hasSel = () => doc.sel || (toast('Fais d’abord une sélection avec les o
 const selOpts = () => [
   el('div', { class: 'seg' }, [['new', 'Nouvelle'], ['add', 'Ajouter'], ['sub', 'Retirer'], ['int', 'Croiser']].map(([k, l]) => el('button', { type: 'button', style: 'padding:4px 9px', 'aria-pressed': String(S.selMode === k), onclick: () => { S.selMode = k; refresh(); } }, l))),
   num('Contour progressif', S.selFeather, v => { S.selFeather = v; refresh(); }, { min: 0, max: 500 }),
-];
+  doc?.sel && el('button', { class: 'btn', title: 'Efface les pixels dans la zone (Suppr)', onclick: () => clearCmd(false) }, 'Supprimer dedans'),
+  doc?.sel && el('button', { class: 'btn', title: 'Efface les pixels hors de la zone (Maj+Suppr)', onclick: () => clearCmd(true) }, 'Supprimer dehors'),
+].filter(Boolean);
 tools.marquee = {
   name: 'Rectangle de sélection', key: 'u', cursor: 'crosshair', pix: true, help: 'Maj ajoute, Alt retire. Un clic simple désélectionne.',
   opts: () => [el('div', { class: 'seg' }, [['rect', 'Rectangle'], ['ellipse', 'Ellipse']].map(([k, l]) => el('button', { type: 'button', style: 'padding:4px 9px', 'aria-pressed': String(S.selShape === k), onclick: () => { S.selShape = k; refresh(); } }, l))), ...selOpts()],
@@ -184,10 +186,19 @@ function selToPath() {
   if (!subs.length) return toast('Zone trop petite pour en faire un tracé');
   const n = addNode({ ...mkPath(subs, [newFill()], [], 'Tracé de la sélection'), rule: 'evenodd' }); doc.sel = null; S.sel = new Set([n.id]); setTool('select'); commit('Convertir la sélection en tracé');
 }
-function clearPixels() { // Suppr : vide la zone sélectionnée. Renvoie false si rien à faire
+// Suppr : vide la zone sélectionnée ; outside : vide tout ce qui est hors de la zone. Renvoie false si rien à faire
+function clearPixels(outside = false) {
   if (!doc.sel) return false; const k = maskNode(), ns = k ? [k.mask] : sels().filter(n => n.type === 'pixel'); if (!ns.length) return false;
-  ns.forEach(s => editSurface(s, (x, c) => { if (!k) x.globalCompositeOperation = 'destination-out'; x.drawImage(selFor(s, c), 0, 0); })); commit(k ? 'Masquer la sélection' : 'Effacer la sélection'); return true;
+  if (ns.some(n => n.locked)) { toast('Ce calque est verrouillé'); return true; }
+  ns.forEach(s => editSurface(s, (x, c) => {
+    let t = selFor(s, c);
+    if (outside) { const y = t.getContext('2d'); y.setTransform(1, 0, 0, 1, 0, 0); y.globalCompositeOperation = 'source-out'; y.fillStyle = '#000'; y.fillRect(0, 0, c.width, c.height); }
+    if (!k) x.globalCompositeOperation = 'destination-out'; x.drawImage(t, 0, 0);
+  }));
+  commit(outside ? (k ? 'Masquer hors de la sélection' : 'Effacer hors de la sélection') : (k ? 'Masquer la sélection' : 'Effacer la sélection')); return true;
 }
+// Boutons de menu et d'options : préviennent s'il manque la sélection ou le calque pixel
+function clearCmd(outside) { if (hasSel() && !clearPixels(outside)) toast('Sélectionne le calque pixel à effacer'); }
 function fillPixels() {
   const k = maskNode(); let n = k ? null : selected().find(q => q.type === 'pixel'); if (!k && !n) { n = newPixelLayer(); S.sel = new Set([n.id]); }
   const s = k ? k.mask : n; if (s.locked) return toast('Ce calque est verrouillé');
@@ -208,6 +219,7 @@ CMD.push(
   C('pgrow', 'Étendre la sélection…', () => hasSel() && ask('Étendre de (px)', 4, v => growSel(Math.abs(v)))), C('pshrink', 'Contracter la sélection…', () => hasSel() && ask('Contracter de (px)', 4, v => growSel(-Math.abs(v)))),
   C('pfeather', 'Adoucir le bord…', () => hasSel() && ask('Rayon d’adoucissement (px)', 8, v => blurSel(v, false, 'Adoucir le bord'))), C('psmooth', 'Lisser la sélection…', () => hasSel() && ask('Rayon de lissage (px)', 4, v => blurSel(v, true, 'Lisser la sélection'))),
   C('player', 'Sélectionner le contenu du calque', selFromLayer), C('pquick', 'Masque rapide', toggleQuick), C('ppath', 'Convertir en tracé vectoriel', selToPath),
+  C('pclear', 'Supprimer dans la sélection', () => clearCmd(false)), C('pclearout', 'Supprimer hors de la sélection', () => clearCmd(true), 'shift+delete'),
   C('pfill', 'Remplir avec la couleur du pinceau', fillPixels), C('pcopy', 'Nouveau calque par copie', () => layerVia(false)), C('pcut', 'Nouveau calque par découpe', () => layerVia(true)),
   C('mask', 'Ajouter un masque de fusion', addMask), C('maskinv', 'Inverser le masque', invertMask), C('masksel', 'Sélection depuis le masque', maskToSel), C('maskapply', 'Appliquer le masque', applyMaskCmd), C('maskdel', 'Supprimer le masque', removeMask),
 );
