@@ -90,7 +90,7 @@ function drawOverlay(ctx, W, H) {
   drawAxis(ctx, W, H);
   if (['direct', 'pen', 'curve', 'scissors'].includes(S.tool)) sel.forEach(n => drawPoints(ctx, n));
   if (S.tool === 'direct' && !D) drawCornerWidgets(ctx);
-  drawJoints(ctx);
+  drawJoints(ctx); drawProp(ctx);
   if (S.scope) { const b = bounds(nodeOf(S.scope)); if (b) { ctx.strokeStyle = BLEU; ctx.setLineDash([2, 4]); const a = toScr(b); ctx.strokeRect(a.x - 6, a.y - 6, b.w * S.view.z + 12, b.h * S.view.z + 12); ctx.setLineDash([]); } }
   ctx.strokeStyle = '#D6249F'; snapLines.forEach(l => line(ctx, toScr(l[0]), toScr(l[1])));
   tools[S.tool].overlay?.(ctx);
@@ -441,7 +441,7 @@ tools.direct = {
       const id = pid(k.n, k.si, k.i), sub = k.n.subs[k.si];
       if (e.dbl) { setKind(sub, k.i, sub.pts[k.i].k === 'c' ? 's' : 'c'); S.pts = new Set([id]); commit('Convertir le point'); return; }
       if (e.shiftKey) S.pts.has(id) ? S.pts.delete(id) : S.pts.add(id); else if (!S.pts.has(id)) S.pts = new Set([id]);
-      D = { mode: 'pts', p0: p, orig: [...S.pts].map(q => { const o = ptOf(q); return { id: q, x: o.p.x, y: o.p.y }; }), ref: { x: sub.pts[k.i].x, y: sub.pts[k.i].y } };
+      D = { mode: 'pts', p0: p, orig: [...S.pts].map(q => { const o = ptOf(q); return { id: q, x: o.p.x, y: o.p.y }; }), ref: { x: sub.pts[k.i].x, y: sub.pts[k.i].y } }; propStart(D);
       snapT = snapTargets(S.sel); editable().forEach(n => n.subs.forEach((q, a) => q.pts.forEach((r, b) => { if (!S.pts.has(pid(n, a, b))) { const z = { x: r.x, y: r.y, w: 0, h: 0 }; snapT.xs.push({ v: r.x, b: z }); snapT.ys.push({ v: r.y, b: z }); } })));
       refresh(); return;
     }
@@ -457,14 +457,14 @@ tools.direct = {
     D = { mode: 'marquee', p0: p, p, keep: e.shiftKey ? new Set(S.pts) : new Set() };
   },
   move(e, p) {
-    if (!D) return; D.did = true;
+    if (!D) return; D.did = true; D.last = [e, p];
     if (D.mode === 'corner') { cornerDrag(D.w, p); refresh({ ui: false }); return; }
     if (D.mode === 'handle') { const { h } = D; let q = e.shiftKey ? con45(h.p, p) : p; setHandle(h.p, h.side, { x: q.x - h.p.x, y: q.y - h.p.y }, e.altKey); solveAll(new Set(), h); hint(`${round(dist(h.p, q), 1)} à ${round(-Math.atan2(q.y - h.p.y, q.x - h.p.x) * 180 / Math.PI, 1)}°`); }
     else if (D.mode === 'pts') {
       let q = e.shiftKey ? con45(D.p0, p) : p; const t = snapPt({ x: D.ref.x + q.x - D.p0.x, y: D.ref.y + q.y - D.p0.y }, e), dx = t.x - D.ref.x, dy = t.y - D.ref.y;
       D.snap ||= editable().filter(n => n.cons?.length).map(n => [n.id, n.subs.map(s => s.pts.map(q => [q.x, q.y]))]);
       D.snap.forEach(([id, z]) => nodeOf(id)?.subs.forEach((s, a) => s.pts.forEach((q, b) => { if (z[a]?.[b]) [q.x, q.y] = z[a][b]; })));
-      D.orig.forEach(o => { const r = ptOf(o.id); if (r) { r.p.x = o.x + dx; r.p.y = o.y + dy; } });
+      D.orig.forEach(o => { const r = ptOf(o.id); if (r) { r.p.x = o.x + dx; r.p.y = o.y + dy; } }); propMove(D, dx, dy);
       solveAll(new Set([...S.pts].map(k => ptOf(k)?.p.cid).filter(Boolean)));
       editable().forEach(n => n.subs.forEach(autoSmooth)); hint(`${round(dx, 1)} × ${round(dy, 1)}`);
     } else if (D.mode === 'bend') { // la courbe suit le curseur
@@ -916,6 +916,7 @@ dessus.addEventListener('pointerleave', () => { if (!D) { tools[S.tool].s = null
 dessus.addEventListener('contextmenu', e => { e.preventDefault(); if (!S.sel.size) { const h = hitAt(toDoc(localPt(e))); if (h) setSel([h.id]); } openMenu(CONTEXT, e.clientX, e.clientY); });
 scene.addEventListener('wheel', e => {
   e.preventDefault();
+  if (propWheel(e)) return; // pendant un glisser proportionnel : la molette règle le rayon
   if (e.shiftKey) { S.view.x -= e.deltaY || e.deltaX; } else if (Math.abs(e.deltaX) > 0 && !e.ctrlKey) { S.view.x -= e.deltaX; S.view.y -= e.deltaY; }
   else { zoomAt(Math.exp(-clamp(e.deltaY, -120, 120) * (e.ctrlKey ? .008 : .0022)), localPt(e)); }
   scene.querySelector('.saisie')?.place(); refresh();

@@ -173,7 +173,7 @@ const envSpan = n => Array.from({ length: n + 1 }, (_, i) => i / n);
 function envStart() {
   const ns = selected(), box = unionBox(ns.map(bounds)); if (!box || box.w <= 0 || box.h <= 0) return null;
   const skipped = new Set(), max = Math.max(2, Math.hypot(box.w, box.h) / 60);
-  const base = ns.map(n => { const c = clone(n); distortLeaf(c, [1, 0, 0, 0, 1, 0, 0, 0, 1], max, skipped); return c; });
+  const base = ns.map(n => { const c = clone(n); delete c.warp; distortLeaf(c, [1, 0, 0, 0, 1, 0, 0, 0, 1], max, skipped); return c; });
   if (skipped.size) toast('Le texte, les images et les symboles ne se déforment pas : convertis-les d’abord en tracés');
   const E = { box, base, fn: null, L: null }; E.L = envNodes({ fn: (u, v) => ({ x: box.x + u * box.w, y: box.y + v * box.h }) }, envSpan(S.distGrid.c), envSpan(S.distGrid.r)); return E;
 }
@@ -188,52 +188,72 @@ function envFind(E, p) { let best = null, bd = Infinity; for (let j = 0; j <= 40
 S.distort = 'free'; S.distGrid = { c: 1, r: 1 };
 tools.distort = {
   name: 'Déformation libre', key: 'shift+d', cursor: 'default',
-  help: 'Glisse un nœud de la grille. Double-clic sur un bord : ajoute une colonne ou une ligne de nœuds. Courbe : arcs, arches et vagues, à plat. Perspective (ou Maj) : le coin voisin bouge en miroir. Entrée valide.',
+  help: 'Glisse un nœud ; cadre ou Maj + clic pour en prendre plusieurs. Double-clic sur un bord : ajoute des nœuds. La grille reste sur l’objet jusqu’à Valider (Entrée).',
   stamp: () => [...S.sel].sort().join() + '@' + hist.cur,
   curve: () => S.distort === 'curve',
   env() { // session d'enveloppe liée à l'état courant ; l'annulation retrouve la session de l'état précédent
     this.envs ||= new Map(); const k = this.stamp();
-    if (!this.envs.has(k)) { const E = S.sel.size ? envStart() : null; if (!E) return null; this.envs.set(k, E); }
+    if (!this.envs.has(k)) {
+      const W = sharedWarp('curve'); let E = null;
+      if (W) { // grille restée sur l'objet : on la reprend telle quelle
+        E = { box: { ...W.box }, base: selected().map(n => n.warp.base), preset: W.preset, fn: W.preset ? envPreset(W.preset.style, W.preset.bend, W.preset.dir, W.box) : null, L: latCopy(W.L) };
+        if (W.preset) S.env = { ...W.preset }; S.distGrid = { c: W.L.c, r: W.L.r };
+      } else E = S.sel.size ? envStart() : null;
+      if (!E) return null; this.envs.set(k, E);
+    }
     return this.envs.get(k);
   },
   lat() {
     if (this.curve()) return this.env()?.L || null;
-    if (this.k !== this.stamp()) { const b = unionBox(selected().map(bounds)); this.L = b && b.w > 0 && b.h > 0 ? latBox(b, S.distGrid.c, S.distGrid.r) : null; this.k = this.stamp(); }
+    if (this.k !== this.stamp()) { const W = sharedWarp('free'), b = unionBox(selected().map(bounds)); this.L = W ? latCopy(W.L) : b && b.w > 0 && b.h > 0 ? latBox(b, S.distGrid.c, S.distGrid.r) : null; if (W) S.distGrid = { c: W.L.c, r: W.L.r }; this.k = this.stamp(); }
     return this.L;
   },
   quad() { const L = this.lat(); return L && latCorners(L); },
   node(s) { const L = this.lat(), tol = matchMedia('(pointer: coarse)').matches ? 16 : 9; if (!L) return -1; let bi = -1, bd = tol; L.p.forEach((c, i) => { const d = dist(toScr(c), s); if (d < bd) { bd = d; bi = i; } }); return bi; },
   hover(p, s) { return this.node(s) >= 0 ? 'move' : 'default'; },
-  envSet(E, label, key) { envApply(E); commit(label, key); this.envs.set(this.stamp(), E); renderUI(); },
+  nodeSel() { // nœuds choisis, oubliés quand la sélection d'objets change
+    const k = [...S.sel].sort().join(), n = this.lat()?.p.length || 0;
+    if (this.dselFor !== k || !this.dsel) { this.dsel = new Set(); this.dselFor = k; }
+    for (const i of this.dsel) if (i >= n) this.dsel.delete(i); return this.dsel;
+  },
+  // Clic sur un nœud : Maj l'ajoute ou le retire ; sinon il devient le seul choisi s'il ne l'était pas déjà
+  grab(i, e) { const ds = this.nodeSel(); if (e.shiftKey) { ds.has(i) ? ds.delete(i) : ds.add(i); refresh(); return null; } if (!ds.has(i)) { ds.clear(); ds.add(i); } return new Set(ds); },
+  envSet(E, label, key) { envApply(E); warpCurve(E); commit(label, key); this.envs.set(this.stamp(), E); renderUI(); },
   down(e, p, s) {
     const i = this.node(s), L = this.lat();
     if (this.curve()) {
       const E = this.env();
-      if (i >= 0) { D = { mode: 'env', i, E0: E, p0: p }; return; }
+      if (i >= 0) { const sel = this.grab(i, e); if (sel) D = { mode: 'env', i, sel, E0: E, p0: p }; return; }
       if (e.dbl && E) { const q = envFind(E, p); if (q && q.d * S.view.z < 40) { // double-clic : colonne et/ou ligne qui passe par là
         const onH = q.v < .06 || q.v > .94, onV = q.u < .06 || q.u > .94, us = [...E.L.us], vs = [...E.L.vs];
         if (onH || !onV) { const u = clamp(q.u, .02, .98); if (!us.some(x => Math.abs(x - u) < .02)) { us.push(u); us.sort((a, b) => a - b); } }
         if (onV || !onH) { const v = clamp(q.v, .02, .98); if (!vs.some(x => Math.abs(x - v) < .02)) { vs.push(v); vs.sort((a, b) => a - b); } }
-        const N = { ...E, L: envNodes(E, us, vs) }; S.distGrid = { c: N.L.c, r: N.L.r }; this.envs.set(this.stamp(), N); renderUI(); refresh(); return;
+        const N = { ...E, L: envNodes(E, us, vs) }; S.distGrid = { c: N.L.c, r: N.L.r }; this.nodeSel().clear(); warpCurve(N); commit('Subdiviser la grille'); this.envs.set(this.stamp(), N); renderUI(); return;
       } }
     } else {
-      if (i >= 0) { D = { mode: 'node', i, L0: { ...L, p: L.p.map(c => ({ ...c })) }, p0: p }; return; }
+      if (i >= 0) { const sel = this.grab(i, e); if (sel) D = { mode: 'node', i, sel, L0: { ...L, p: L.p.map(c => ({ ...c })) }, p0: p }; return; }
       if (e.dbl && L) {
         const q = latInv(L, p); if (q && q.u >= -.02 && q.u <= 1.02 && q.v >= -.02 && q.v <= 1.02) {
           const tol = 10 / S.view.z, a = latEval(L, { ...q, v: 0 }), b = latEval(L, { ...q, v: 1 }), c = latEval(L, { ...q, u: 0 }), d = latEval(L, { ...q, u: 1 });
           const onH = Math.min(dist(p, a), dist(p, b)) < tol, onV = Math.min(dist(p, c), dist(p, d)) < tol;
           q.u = clamp(q.u, .02, .98); q.v = clamp(q.v, .02, .98);
-          this.L = latInsert(L, q, onH || !onV, onV || !onH); S.distGrid = { c: this.L.c, r: this.L.r }; renderUI(); refresh(); return;
+          this.L = latInsert(L, q, onH || !onV, onV || !onH); S.distGrid = { c: this.L.c, r: this.L.r }; this.nodeSel().clear(); warpFree(this.L); commit('Subdiviser la grille'); this.k = this.stamp(); renderUI(); return;
         }
       }
     }
-    const h = hitAt(p); if (h) setSel([h.id]); else setSel([]); this.k = null; refresh();
+    if (L) { D = { mode: 'nmarq', p0: p, p, keep: e.shiftKey ? new Set(this.nodeSel()) : new Set() }; return; } // glisser : cadre de sélection des nœuds
+    this.clickPick(p);
   },
+  clickPick(p) { const h = hitAt(p); if (h) { if (!S.sel.has(h.id) || S.sel.size > 1) setSel([h.id]); } else setSel([]); this.nodeSel().clear(); this.k = null; refresh(); },
   move(e, p) {
-    if (!D) return;
+    if (!D) return; D.last = [e, p];
+    if (D.mode === 'nmarq') {
+      if (!D.did && dist(p, D.p0) * S.view.z < 3) return; D.did = true; D.p = p; const b = boxOf([D.p0, p]), ds = this.nodeSel();
+      ds.clear(); D.keep.forEach(k => ds.add(k)); this.lat().p.forEach((q, k) => { if (inBox(b, q)) ds.add(k); }); refresh({ ui: false }); return;
+    }
     if (D.mode === 'env') {
       if (!D.did && dist(p, D.p0) * S.view.z < 2) return;
-      const E = envCopy(D.E0), t = snapPt(p, e); E.fn = null; E.L.p[D.i] = { x: t.x, y: t.y }; envApply(E); D.E = E; D.did = true; refresh({ ui: false }); return;
+      const E = envCopy(D.E0), t = snapPt(p, e), o = D.E0.L.p[D.i]; E.fn = null; E.preset = null; nodesMove(D.E0.L.p, E.L.p, D.sel, t.x - o.x, t.y - o.y); envApply(E); D.E = E; D.did = true; refresh({ ui: false }); return;
     }
     const L0 = D.L0;
     if (!D.orig) { // premier mouvement : les formes deviennent des tracés, découpés assez finement
@@ -246,13 +266,13 @@ tools.distort = {
     const t = snapPt(p, e), o = L0.p[D.i], dx = t.x - o.x, dy = t.y - o.y, L = { ...L0, p: L0.p.map(c => ({ ...c })) };
     const ci = [0, L0.c, (L0.c + 1) * (L0.r + 1) - 1, L0.r * (L0.c + 1)].indexOf(D.i), q0 = latCorners(L0);
     let F;
-    if ((S.distort === 'persp' || e.shiftKey) && ci >= 0) { // perspective : le voisin sur le même bord bouge en miroir, toute la grille suit
+    if ((S.distort === 'persp' || e.shiftKey) && ci >= 0 && D.sel.size === 1) { // perspective : le voisin sur le même bord bouge en miroir, toute la grille suit
       const q = q0.map(c => ({ ...c })), horiz = Math.abs(dx) >= Math.abs(dy), j = horiz ? [1, 0, 3, 2][ci] : [3, 2, 1, 0][ci];
       q[ci] = horiz ? { x: q0[ci].x + dx, y: q0[ci].y } : { x: q0[ci].x, y: q0[ci].y + dy };
       q[j] = horiz ? { x: q0[j].x - dx, y: q0[j].y } : { x: q0[j].x, y: q0[j].y - dy };
       const H = homog(q0, q); if (!H) return; L.p = L0.p.map(c => hApp(H, c)); F = c => hApp(H, c);
     } else { // à plat : chaque case suit ses quatre nœuds (bilinéaire), sans effet de profondeur
-      L.p[D.i] = { x: t.x, y: t.y };
+      nodesMove(L0.p, L.p, D.sel, dx, dy);
       F = c => { const k = c.x + ',' + c.y; let w = D.cache.get(k); if (!w) { w = latInv(L0, c); D.cache.set(k, w); } return w ? latEval(L, w) : c; };
     }
     D.L = L; D.did = true;
@@ -260,9 +280,11 @@ tools.distort = {
     refresh({ ui: false });
   },
   up() {
-    const d = D; D = null; snapLines = []; if (!d?.did) return;
-    if (d.mode === 'env') { commit('Enveloppe'); this.envs.set(this.stamp(), d.E); return; }
-    commit(S.distort === 'persp' ? 'Perspective' : 'Déformation libre'); this.L = d.L; this.k = this.stamp();
+    const d = D; D = null; snapLines = [];
+    if (d?.mode === 'nmarq') { if (!d.did) this.clickPick(d.p0); else refresh(); return; }
+    if (!d?.did) return;
+    if (d.mode === 'env') { warpCurve(d.E); commit('Enveloppe'); this.envs.set(this.stamp(), d.E); return; }
+    warpFree(d.L); commit(S.distort === 'persp' ? 'Perspective' : 'Déformation libre'); this.L = d.L; this.k = this.stamp();
   },
   overlay(ctx) {
     const E = this.curve() ? (D?.E || this.env()) : null, L = E ? E.L : D?.L || this.lat(); if (!L) return;
@@ -277,35 +299,36 @@ tools.distort = {
         const p = at(i, j); for (const [a, b] of [[i + 1, j], [i, j + 1]]) { if (a > L.c || b > L.r) continue; const edge = (j === b && (j === 0 || j === L.r)) || (i === a && (i === 0 || i === L.c)); ctx.lineWidth = edge ? 1.5 : 1; ctx.globalAlpha = edge ? 1 : .6; line(ctx, p, at(a, b)); }
       }
     }
-    ctx.globalAlpha = 1; ctx.lineWidth = 1.5; ctx.fillStyle = '#fff';
-    for (let j = 0; j <= L.r; j++) for (let i = 0; i <= L.c; i++) { const p = at(i, j), corner = (i === 0 || i === L.c) && (j === 0 || j === L.r); if (corner) { ctx.fillRect(p.x - 5, p.y - 5, 10, 10); ctx.strokeRect(p.x - 5, p.y - 5, 10, 10); } else { ctx.beginPath(); ctx.arc(p.x, p.y, 4, 0, 7); ctx.fill(); ctx.stroke(); } }
+    ctx.globalAlpha = 1; ctx.lineWidth = 1.5; const ds = this.nodeSel();
+    for (let j = 0; j <= L.r; j++) for (let i = 0; i <= L.c; i++) { const p = at(i, j), corner = (i === 0 || i === L.c) && (j === 0 || j === L.r); ctx.fillStyle = ds.has(j * (L.c + 1) + i) ? BLEU : '#fff'; if (corner) { ctx.fillRect(p.x - 5, p.y - 5, 10, 10); ctx.strokeRect(p.x - 5, p.y - 5, 10, 10); } else { ctx.beginPath(); ctx.arc(p.x, p.y, 4, 0, 7); ctx.fill(); ctx.stroke(); } }
+    if (D?.mode === 'nmarq' && D.did) { const r = boxOf([toScr(D.p0), toScr(D.p)]); ctx.setLineDash([4, 3]); ctx.lineWidth = 1; ctx.fillStyle = 'rgb(47 91 184 / .08)'; ctx.fillRect(r.x, r.y, r.w, r.h); ctx.strokeRect(r.x, r.y, r.w, r.h); }
     ctx.restore();
   },
   preset(key) { // style tout fait : formule exacte, nœuds posés dessus pour pouvoir retoucher ensuite
     const E0 = this.env(); if (!E0) return; const v = S.env.dir === 'v', fn = envPreset(S.env.style, S.env.bend, S.env.dir, E0.box);
-    const c = Math.max(S.distGrid.c, v ? 3 : 6), r = Math.max(S.distGrid.r, v ? 6 : 3), E = { ...E0, fn, L: null }; E.L = envNodes(E, envSpan(c), envSpan(r)); S.distGrid = { c, r };
+    const c = Math.max(S.distGrid.c, v ? 3 : 6), r = Math.max(S.distGrid.r, v ? 6 : 3), E = { ...E0, fn, preset: { ...S.env }, L: null }; E.L = envNodes(E, envSpan(c), envSpan(r)); S.distGrid = { c, r };
     this.envSet(E, 'Enveloppe : ' + ENV_STYLES.find(s => s[0] === S.env.style)[1], key);
   },
   opts() {
     const re = () => renderUI(), L = S.sel.size ? this.lat() : null, cv = this.curve();
     const fine = (k, l) => num(l, L ? L[k] : S.distGrid[k], v => {
       v = clamp(Math.round(v), 1, 12); S.distGrid[k] = v;
-      if (cv) { const E = this.env(); if (E) { const N = { ...E, L: envNodes(E, k === 'c' ? envSpan(v) : E.L.us, k === 'r' ? envSpan(v) : E.L.vs) }; this.envs.set(this.stamp(), N); } refresh(); return; }
-      const M = this.lat(); if (M) { this.L = latResample(M, k === 'c' ? v : M.c, k === 'r' ? v : M.r); S.distGrid = { c: this.L.c, r: this.L.r }; } refresh();
+      if (cv) { const E = this.env(); if (E) { const N = { ...E, L: envNodes(E, k === 'c' ? envSpan(v) : E.L.us, k === 'r' ? envSpan(v) : E.L.vs) }; warpCurve(N); commit('Subdiviser la grille', 'dg'); this.envs.set(this.stamp(), N); } refresh(); return; }
+      const M = this.lat(); if (M) { this.L = latResample(M, k === 'c' ? v : M.c, k === 'r' ? v : M.r); S.distGrid = { c: this.L.c, r: this.L.r }; warpFree(this.L); commit('Subdiviser la grille', 'dg'); this.k = this.stamp(); } refresh();
     }, { min: 1, max: 12, key: 'dg' + k });
     const out = [el('div', { class: 'seg' }, [['free', 'Libre'], ['curve', 'Courbe'], ['persp', 'Perspective']].map(([v, l]) => el('button', { type: 'button', 'aria-pressed': String(S.distort === v), onclick: () => { S.distort = v; this.k = null; re(); refresh(); } }, l)))];
     if (cv && S.sel.size) out.push(pick('Style', S.env.style, ENV_STYLES, v => { S.env.style = v; this.preset(); }),
       num('Courbure', S.env.bend, v => { S.env.bend = clamp(Math.round(v), -100, 100); this.preset('env-bend'); }, { min: -100, max: 100, unit: ' %', key: 'envb' }),
       el('div', { class: 'seg' }, [['h', 'Horizontal'], ['v', 'Vertical']].map(([v, l]) => el('button', { type: 'button', 'aria-pressed': String(S.env.dir === v), onclick: () => { S.env.dir = v; this.preset(); } }, l))));
     out.push(fine('c', 'Colonnes'), fine('r', 'Lignes'),
-      S.sel.size ? el('button', { class: 'btn', type: 'button', title: 'Repartir d’une grille droite autour de la sélection', onclick: () => { this.k = null; this.envs?.delete(this.stamp()); refresh(); } }, 'Recadrer') : null,
-      S.sel.size ? el('button', { class: 'btn plein', type: 'button', onclick: () => setTool('select') }, 'Valider') : el('span', { class: 'vide' }, 'Clique l’objet à déformer'));
+      S.sel.size ? el('button', { class: 'btn', type: 'button', title: 'Repartir d’une grille droite autour de la sélection', onclick: () => { const had = selected().some(n => n.warp); selected().forEach(n => delete n.warp); this.envs?.delete(this.stamp()); if (had) commit('Recadrer la grille'); this.k = null; refresh(); } }, 'Recadrer') : null,
+      S.sel.size ? el('button', { class: 'btn plein', type: 'button', title: 'Fige la déformation et retire la grille (Entrée)', onclick: () => bakeWarp() }, 'Valider') : el('span', { class: 'vide' }, 'Clique l’objet à déformer'), ...propUI());
     return out.filter(Boolean);
   },
 };
 addEventListener('keydown', e => {
   if (S.tool !== 'distort' || e.key !== 'Enter' || typing(e) || document.querySelector('dialog[open], .pop')) return;
-  e.preventDefault(); setTool('select');
+  e.preventDefault(); bakeWarp();
 });
 
 // ---------- Poignées d'arrondi des coins (Sélection directe) ----------
@@ -373,3 +396,109 @@ function drawJoints(ctx) {
   for (const j of show) { const q = doc.joints[j]; if (!q) continue; const s = toScr(q); ctx.beginPath(); ctx.arc(s.x, s.y, 4, 0, 7); ctx.fill(); ctx.stroke(); }
   ctx.restore();
 }
+
+// ---------- Grille gardée sur l'objet jusqu'à Valider ----------
+// n.warp garde la grille (et, en mode Courbe, la forme d'origine) ; si l'objet a été modifié ailleurs depuis,
+// la signature ne correspond plus et l'outil repart d'une grille droite.
+function geoSig(n) { let a = 0, k = 0; const go = q => { q.children?.forEach(go); q.subs?.forEach(s => s.pts.forEach(p => { a += p.x * 1.37 + p.y * .73 + p.ox * .11 + p.iy * .07; k++; })); }; go(n); return k + ':' + a.toFixed(2); }
+const latCopy = L => ({ ...L, p: L.p.map(q => ({ ...q })), ...(L.us ? { us: [...L.us], vs: [...L.vs] } : {}) });
+function sharedWarp(mode) {
+  const ns = selected(), w = ns[0]?.warp; if (!w || w.mode !== mode) return null;
+  return ns.every(n => n.warp?.wid === w.wid && n.warp.sig === geoSig(n)) ? w : null;
+}
+function warpFree(L) { const wid = sharedWarp('free')?.wid || uid(); selected().forEach(n => { n.warp = { wid, mode: 'free', L: latCopy(L), sig: geoSig(n) }; }); }
+function warpCurve(E) {
+  const wid = sharedWarp('curve')?.wid || uid();
+  selected().forEach(n => { const base = E.base.find(b => b.id === n.id); if (base) n.warp = { wid, mode: 'curve', box: { ...E.box }, L: latCopy(E.L), preset: E.preset || null, base, sig: geoSig(n) }; });
+}
+function bakeWarp() {
+  const ns = selected().filter(n => n.warp); ns.forEach(n => delete n.warp);
+  if (ns.length) commit('Valider la déformation'); setTool('select');
+}
+
+// ---------- Édition proportionnelle (comme Blender) ----------
+// Les points voisins suivent le point tiré, de moins en moins avec la distance, jusqu'au rayon.
+S.prop = { on: false, r: 80, fall: 'douce' };
+const PROP_FALLS = [['douce', 'Douce'], ['lineaire', 'Linéaire'], ['pointue', 'Pointue'], ['racine', 'Racine'], ['sphere', 'Sphère'], ['constante', 'Constante']];
+function propW(d) {
+  const x = d / S.prop.r; if (x >= 1) return 0; const t = 1 - x;
+  switch (S.prop.fall) { case 'lineaire': return t; case 'pointue': return t * t; case 'racine': return Math.sqrt(t); case 'sphere': return Math.sqrt(1 - x * x); case 'constante': return 1; default: return t * t * (3 - 2 * t); }
+}
+// Sélection directe : les points non sélectionnés des tracés édités, avec leur distance au plus proche point tiré
+function propStart(D) {
+  if (!S.prop.on) return; const sel = [...S.pts].map(ptOf).filter(Boolean).map(r => ({ x: r.p.x, y: r.p.y })); D.prop = [];
+  editable().forEach(n => n.subs.forEach((s, a) => s.pts.forEach((p, b) => { if (S.pts.has(pid(n, a, b))) return; let d = Infinity; for (const q of sel) d = Math.min(d, dist(p, q)); D.prop.push({ p, x: p.x, y: p.y, d }); })));
+}
+function propMove(D, dx, dy) { if (!D.prop) return; for (const o of D.prop) { const w = propW(o.d); o.p.x = o.x + w * dx; o.p.y = o.y + w * dy; } }
+// Grille de déformation : les nœuds voisins suivent le nœud tiré
+function nodesMove(p0, p, sel, dx, dy) {
+  sel.forEach(i => { p[i] = { x: p0[i].x + dx, y: p0[i].y + dy }; }); if (!S.prop.on) return;
+  p0.forEach((q, j) => { if (sel.has(j)) return; let d = Infinity; sel.forEach(i => { d = Math.min(d, dist(q, p0[i])); }); const w = propW(d); p[j] = { x: q.x + w * dx, y: q.y + w * dy }; });
+}
+function propWheel(e) {
+  if (!S.prop.on || !D?.last || !['pts', 'node', 'env'].includes(D.mode)) return false;
+  S.prop.r = clamp(S.prop.r * (e.deltaY < 0 ? 1.12 : 1 / 1.12), 1, 1e5); tools[S.tool].move(...D.last); hint(`Rayon d’influence : ${Math.round(S.prop.r)}`); renderUI(); return true;
+}
+function drawProp(ctx) {
+  if (!S.prop.on || !D?.last || !['pts', 'node', 'env'].includes(D.mode)) return; const c = toScr(D.last[1]);
+  ctx.save(); ctx.strokeStyle = BLEU; ctx.lineWidth = 1.2; ctx.setLineDash([5, 4]); ctx.beginPath(); ctx.arc(c.x, c.y, S.prop.r * S.view.z, 0, 7); ctx.stroke(); ctx.restore();
+}
+const toggleProp = () => { S.prop.on = !S.prop.on; toast(S.prop.on ? 'Édition proportionnelle activée : la molette règle le rayon pendant le glisser' : 'Édition proportionnelle désactivée'); renderUI(); refresh(); };
+function propUI() {
+  return [el('label', { class: 'case', title: 'Les points voisins suivent, de moins en moins avec la distance (Alt+O). Pendant le glisser, la molette change le rayon.' },
+    el('input', { type: 'checkbox', checked: S.prop.on, onchange: q => { S.prop.on = q.target.checked; renderUI(); refresh(); } }), 'Proportionnel'),
+    S.prop.on && num('Rayon', S.prop.r, v => { S.prop.r = clamp(v, 1, 1e5); refresh(); }, { min: 1, max: 100000, key: 'propr' }),
+    S.prop.on && pick('Atténuation', S.prop.fall, PROP_FALLS, v => { S.prop.fall = v; refresh(); })].filter(Boolean);
+}
+CMD.push(C('propedit', 'Édition proportionnelle', toggleProp, 'alt+o'));
+
+// ---------- Sélection de points et de nœuds, à la Blender ----------
+// Agit sur les points (Sélection directe) ou sur les nœuds de la grille (Déformation libre).
+function pointCtx() {
+  if (S.tool === 'distort' && tools.distort.lat()) return 'grid';
+  if (S.tool === 'direct' && editable().length) return 'pts';
+  return null;
+}
+function ptAllIds() { const o = []; editable().forEach(n => n.subs.forEach((s, si) => s.pts.forEach((_, i) => o.push(pid(n, si, i))))); return o; }
+// Voisins d'un point le long de son tracé, ou d'un nœud dans la grille
+function ptNeighbors(id) {
+  const r = ptOf(id); if (!r) return []; const n = r.sub.pts.length, o = [];
+  for (const d of [-1, 1]) { let j = r.i + d; if (j < 0 || j >= n) { if (!r.sub.closed) continue; j = (j + n) % n; } o.push(pid(r.node, r.si, j)); }
+  return o;
+}
+function gridNeighbors(L, k) { const c = L.c + 1, i = k % c, j = Math.floor(k / c), o = []; if (i > 0) o.push(k - 1); if (i < L.c) o.push(k + 1); if (j > 0) o.push(k - c); if (j < L.r) o.push(k + c); return o; }
+function selOp(op) {
+  const ctx = pointCtx(); if (!ctx) { toast('Ces commandes agissent sur les points (Sélection directe) ou les nœuds de la grille (Déformation libre)'); return; }
+  const t = tools.distort, L = ctx === 'grid' ? t.lat() : null, all = ctx === 'grid' ? L.p.map((_, i) => i) : ptAllIds();
+  let cur = ctx === 'grid' ? t.nodeSel() : S.pts; const nb = k => ctx === 'grid' ? gridNeighbors(L, k) : ptNeighbors(k); let next;
+  switch (op) {
+    case 'all': next = new Set(all); break;
+    case 'none': next = new Set(); break;
+    case 'inv': next = new Set(all.filter(k => !cur.has(k))); break;
+    case 'grow': next = new Set(cur); cur.forEach(k => nb(k).forEach(q => next.add(q))); break;
+    case 'shrink': next = new Set([...cur].filter(k => nb(k).every(q => cur.has(q)))); break;
+    case 'linked': { // tout le tracé (ou toute la grille) de chaque point choisi
+      if (ctx === 'grid') { next = cur.size ? new Set(all) : new Set(); break; }
+      next = new Set(cur); cur.forEach(k => { const r = ptOf(k); r?.sub.pts.forEach((_, i) => next.add(pid(r.node, r.si, i))); }); break;
+    }
+    case 'checker': { const base = cur.size ? all.filter(k => cur.has(k)) : all; next = new Set(base.filter((_, i) => i % 2 === 0)); break; }
+    case 'random': next = new Set(all.filter(() => Math.random() < .5)); break;
+    case 'ends': if (ctx === 'grid') { next = new Set([0, L.c, L.p.length - 1, L.p.length - 1 - L.c]); break; } // les coins de la grille
+      next = new Set(); editable().forEach(n => n.subs.forEach((s, si) => { if (!s.closed && s.pts.length) { next.add(pid(n, si, 0)); next.add(pid(n, si, s.pts.length - 1)); } })); break;
+    case 'similar': { // même type de point que ceux déjà choisis (angle, lisse…)
+      if (ctx === 'grid') { toast('Les nœuds de la grille n’ont pas de type'); return; }
+      const kinds = new Set([...cur].map(k => ptOf(k)?.p.k).filter(Boolean)); if (!kinds.size) { toast('Choisis d’abord un point'); return; }
+      next = new Set(all.filter(k => kinds.has(ptOf(k)?.p.k))); break;
+    }
+  }
+  if (ctx === 'grid') t.dsel = next; else S.pts = next;
+  hint(`${next.size} ${ctx === 'grid' ? 'nœud' : 'point'}${next.size > 1 ? 's' : ''} sur ${all.length}`); refresh();
+}
+CMD.push(C('ptall', 'Points : tout sélectionner', () => selOp('all')), C('ptnone', 'Points : désélectionner', () => selOp('none'), 'alt+a'),
+  C('ptinv', 'Points : inverser la sélection', () => selOp('inv')), C('ptgrow', 'Points : agrandir aux voisins', () => selOp('grow'), 'alt++'),
+  C('ptshrink', 'Points : réduire aux voisins', () => selOp('shrink'), 'alt+-'), C('ptlinked', 'Points : tout le tracé relié', () => selOp('linked'), 'ctrl+l'),
+  C('ptchecker', 'Points : un sur deux', () => selOp('checker')), C('ptrandom', 'Points : sélection aléatoire', () => selOp('random')),
+  C('ptends', 'Points : extrémités (coins de la grille)', () => selOp('ends')), C('ptsimilar', 'Points : même type', () => selOp('similar')));
+// Ctrl+A et Ctrl+I suivent le contexte : points et nœuds d'abord, puis les objets ou les pixels
+for (const [id, op] of [['all', 'all'], ['pinv', 'inv']]) { const c = cmd(id), run = c.run; c.run = () => { if (op === 'all' ? pointCtx() === 'grid' : pointCtx()) selOp(op); else run(); }; }
+MENUS['Sélection'].unshift('ptall', 'ptnone', 'ptinv', 'ptgrow', 'ptshrink', 'ptlinked', 'ptchecker', 'ptrandom', 'ptends', 'ptsimilar', '-');

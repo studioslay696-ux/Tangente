@@ -253,7 +253,7 @@ addEventListener('keydown', e => {
   if (k === 'backspace' && penSub()) { e.preventDefault(); const s = penSub(); s.pts.pop(); if (!s.pts.length) { removeEmpty(); } else autoSmooth(s); S.pts.clear(); commit('Retirer le dernier point'); return; }
   if (/^arrow/.test(k)) { if (e.target.getAttribute?.('role') === 'slider' || e.target.type === 'range') return; e.preventDefault(); const d = e.shiftKey ? 10 : 1; nudge(k === 'arrowleft' ? -d : k === 'arrowright' ? d : 0, k === 'arrowup' ? -d : k === 'arrowdown' ? d : 0); return; }
   if (ctrl && k === 'v' && !e.shiftKey) return; // géré par l'événement « paste »
-  const combo = (ctrl ? 'ctrl+' : '') + (e.shiftKey && !'[]{}+;.'.includes(k) ? 'shift+' : e.shiftKey && '{}[];.'.includes(k) ? 'shift+' : '') + ({ backspace: 'delete', '{': '[', '}': ']', '=': '+', '.': ';' }[k] || k);
+  const combo = (ctrl ? 'ctrl+' : '') + (e.altKey ? 'alt+' : '') + (e.shiftKey && !'[]{}+;.'.includes(k) ? 'shift+' : e.shiftKey && '{}[];.'.includes(k) ? 'shift+' : '') + ({ backspace: 'delete', '{': '[', '}': ']', '=': '+', '.': ';' }[k] || k);
   const c = CMD.find(q => q.key === combo) || (combo === 'ctrl+shift++' ? cmd('zoomin') : null);
   if (c) { e.preventDefault(); c.run(); return; }
   if (ctrl || e.altKey) return;

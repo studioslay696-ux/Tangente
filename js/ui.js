@@ -223,6 +223,7 @@ function renderOptions() {
       const q = ptsSel(), k = q.length && q.every(p => p.p.k === q[0].p.k) ? q[0].p.k : null, shape = selected().some(n => n.type === 'shape');
       if (q.length) { o.push(g([['c', 'kc', 'Angle'], ['s', 'ks', 'Lisse symétrique'], ['a', 'ka', 'Lisse asymétrique'], ['u', 'ku', 'Auto-lissé']].map(([v, i, l]) => ib(i, l, () => setKinds(v), { on: k === v })))); if (q.some(p => p.p.k === 'c')) o.push(num('Arrondi du coin', q[0].p.r, v => { ptsSel().forEach(p => { if (p.p.k === 'c') p.p.r = v; }); commit('Arrondir un coin', 'pr'); }, { min: 0 })); if (q.length > 1) o.push(g(ib('al1', 'Aligner les points verticalement', () => average('x')), ib('at1', 'Aligner les points horizontalement', () => average('y')))); o.push(el('span', { class: 'vide' }, `${q.length} point${q.length > 1 ? 's' : ''}`)); }
       else if (shape) o.push(el('button', { class: 'btn', onclick: flatten }, 'Convertir en tracé pour éditer les points')); else o.push(el('span', { class: 'vide' }, 'Clique un tracé, puis ses points.'));
+      o.push(...propUI());
     } else if (S.sel.size) {
       o.push(g(['x', 'y'].map(a => [0, .5, 1].map((v, i) => ib((a === 'x' ? 'al' : 'at') + i, { x: ['Aligner à gauche', 'Centrer horizontalement', 'Aligner à droite'], y: ['Aligner en haut', 'Centrer verticalement', 'Aligner en bas'] }[a][i], () => align(a, v))))));
       if (S.sel.size > 2) o.push(g(ib('dx', 'Répartir horizontalement', () => distribute('x')), ib('dy', 'Répartir verticalement', () => distribute('y'))));
