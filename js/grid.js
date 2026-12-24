@@ -79,3 +79,16 @@ function gridPanel() {
   });
   return bloc('Grille', null, ...rows);
 }
+
+// Croisement de grille le plus proche d'un point, sur le plan de travail qui le contient (grille affichée seulement).
+// Pas fin si les petits carreaux sont visibles à l'écran, sinon celui des lignes fortes.
+function gridPoint(p) {
+  const pad = 24 / S.view.z;
+  for (const b of doc.boards) {
+    const g = gridOf(b); if (!g?.on || p.x < b.x - pad || p.x > b.x + b.w + pad || p.y < b.y - pad || p.y > b.y + b.h + pad) continue;
+    let st = Math.max(1, g.step); if (st * S.view.z < 6) st *= Math.max(1, Math.round(g.sub));
+    const r = (v, o, len) => o + clamp(Math.round((v - o) / st) * st, 0, Math.floor(len / st + 1e-6) * st);
+    return { x: r(p.x, b.x, b.w), y: r(p.y, b.y, b.h) };
+  }
+  return null;
+}

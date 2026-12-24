@@ -312,16 +312,24 @@ function best(list, vals) {
   for (const t of list) for (const v of vals) { const d = t.v - v; if (Math.abs(d) < tol && (!r || Math.abs(d) < Math.abs(r.d) - 1e-6)) r = { d, t }; }
   return r;
 }
-function snapBox(b, e) { // renvoie le décalage à ajouter
+function snapBox(b, e, noGrid = false) { // renvoie le décalage à ajouter
   snapLines = [];
-  if (!S.snap || e.ctrlKey || e.metaKey || !snapT) return { x: 0, y: 0 };
-  const vx = [b.x, b.x + b.w / 2, b.x + b.w], vy = [b.y, b.y + b.h / 2, b.y + b.h], rx = best([...snapT.xs, ...gridNear('x', vx)], vx), ry = best([...snapT.ys, ...gridNear('y', vy)], vy);
+  if (!S.snap || e?.ctrlKey || e?.metaKey || !snapT) return { x: 0, y: 0 };
+  const vx = [b.x, b.x + b.w / 2, b.x + b.w], vy = [b.y, b.y + b.h / 2, b.y + b.h], rx = best([...snapT.xs, ...(noGrid ? [] : gridNear('x', vx))], vx), ry = best([...snapT.ys, ...(noGrid ? [] : gridNear('y', vy))], vy);
   const dx = rx?.d || 0, dy = ry?.d || 0, far = 1e5;
   if (rx) { const o = rx.t.b, y0 = o ? Math.min(o.y, b.y + dy) : -far, y1 = o ? Math.max(o.y + o.h, b.y + dy + b.h) : far; snapLines.push([{ x: rx.t.v, y: y0 }, { x: rx.t.v, y: y1 }]); }
   if (ry) { const o = ry.t.b, x0 = o ? Math.min(o.x, b.x + dx) : -far, x1 = o ? Math.max(o.x + o.w, b.x + dx + b.w) : far; snapLines.push([{ x: x0, y: ry.t.v }, { x: x1, y: ry.t.v }]); }
   return { x: dx, y: dy };
 }
-const snapPt = (p, e) => { const d = snapBox({ ...p, w: 0, h: 0 }, e); return { x: p.x + d.x, y: p.y + d.y }; };
+// Un point : grille affichée et magnétisme actif, il va au croisement le plus proche ; un objet ou un repère
+// tout proche (6 px à l'écran) passe avant, axe par axe. Ctrl libère le point.
+function snapPt(p, e) {
+  const g = S.snap && !(e?.ctrlKey || e?.metaKey) ? gridPoint(p) : null, d = snapBox({ ...p, w: 0, h: 0 }, e, !!g);
+  if (!g) return { x: p.x + d.x, y: p.y + d.y };
+  const q = { x: d.x ? p.x + d.x : g.x, y: d.y ? p.y + d.y : g.y }, k = 7 / S.view.z;
+  snapLines.push([{ x: q.x - k, y: q.y }, { x: q.x + k, y: q.y }], [{ x: q.x, y: q.y - k }, { x: q.x, y: q.y + k }]); // petite croix sur le croisement
+  return q;
+}
 const con45 = (a, p) => { const d = dist(a, p), t = Math.round(Math.atan2(p.y - a.y, p.x - a.x) / (Math.PI / 4)) * Math.PI / 4, l = Math.abs(Math.cos(t)) > .9 || Math.abs(Math.sin(t)) > .9 ? d : d; return { x: a.x + Math.cos(t) * l, y: a.y + Math.sin(t) * l }; };
 
 // ---------- Outils ----------
