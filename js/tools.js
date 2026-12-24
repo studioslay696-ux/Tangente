@@ -811,11 +811,14 @@ function brushTool(kind, name, key, help) {
       const out = mk(), buf = mk(); out.getContext('2d').drawImage(old, 0, 0); n.bmp = addBitmap(out);
       const M = mul(mScale(old.width / n.w, old.height / n.h), inv(n.m)), k = Math.hypot(M[0], M[1]);
       if (this.src) this.off ||= { x: this.src.x - p.x, y: this.src.y - p.y };
-      D = { erase: tg.erase, clip: doc.sel && !S.quick ? selFor(n, old) : null, tmp: doc.sel && !S.quick ? mk() : null, old, out, buf, M, k, q: p, left: 0, tip: tipFor(S.brush.size * k, S.brush.hard, kind === 'brush' && !tg.black ? col(S.brush.color) : '#000000') };
+      // modes du pinceau qui retouchent les pixels déjà là : mélanger (étaler), éclaircir, assombrir
+      const fx = kind === 'brush' && !tg.black && S.brush.mode && S.brush.mode !== 'paint' ? S.brush.mode : null;
+      D = { fx, carry: null, erase: tg.erase, clip: doc.sel && !S.quick ? selFor(n, old) : null, tmp: doc.sel && !S.quick ? mk() : null, old, out, buf, M, k, q: p, left: 0, tip: tipFor(S.brush.size * k, S.brush.hard, kind === 'brush' && !tg.black ? col(S.brush.color) : '#000000') };
       this.dab(app(M, p), this.press(e)); this.flush();
     },
     press: e => e.pointerType === 'pen' ? Math.max(.05, e.pressure) : 1,
     dab(p, pr) {
+      if (D.fx) return fxDab(p, pr);
       const { buf, tip, k } = D, c = buf.getContext('2d'), d = tip.width * pr; c.globalAlpha = S.brush.flow;
       if (kind === 'clone') {
         const t = document.createElement('canvas'); t.width = t.height = Math.max(1, Math.ceil(d)); const x = t.getContext('2d');
@@ -823,6 +826,7 @@ function brushTool(kind, name, key, help) {
       } else c.drawImage(tip, p.x - d / 2, p.y - d / 2, d, d);
     },
     flush() {
+      if (D.fx) { refresh({ ui: false }); return; } // les modes retouche écrivent directement dans le calque
       let src = D.buf;
       if (D.clip) { const t = D.tmp.getContext('2d'); t.globalCompositeOperation = 'copy'; t.drawImage(D.buf, 0, 0); t.globalCompositeOperation = 'destination-in'; t.drawImage(D.clip, 0, 0); src = D.tmp; }
       const c = D.out.getContext('2d'); c.globalCompositeOperation = 'copy'; c.globalAlpha = 1; c.drawImage(D.old, 0, 0);
@@ -841,6 +845,27 @@ function brushTool(kind, name, key, help) {
     },
     leave() { this.s = null; },
   };
+}
+// Un coup de pinceau en mode retouche, en coordonnées du calque. Force : S.brush.force (0..1).
+//  mix : le pinceau garde la peinture prise sous lui et l'étale en avançant, puis se recharge de ce qu'il traverse
+//  light / dark : la peinture sous le pinceau est éclaircie (écran) ou assombrie (produit) ; le transparent reste transparent
+function fxDab(p, pr) {
+  const d = Math.max(1, Math.ceil(D.tip.width * pr)), x0 = Math.round(p.x - d / 2), y0 = Math.round(p.y - d / 2), f = clamp(S.brush.force ?? .5, 0, 1);
+  const can = () => { const c = document.createElement('canvas'); c.width = c.height = d; return c; };
+  const under = can(); under.getContext('2d').drawImage(D.out, -x0, -y0);
+  const t = can(), x = t.getContext('2d'), o = D.out.getContext('2d');
+  const mask = () => { x.globalCompositeOperation = 'destination-in'; x.globalAlpha = 1; x.drawImage(D.tip, 0, 0, d, d); if (D.clip) x.drawImage(D.clip, -x0, -y0); };
+  o.save(); o.globalAlpha = 1;
+  if (D.fx === 'mix') {
+    if (!D.carry || D.carry.width !== d) { const c = can(); c.getContext('2d').drawImage(D.carry || under, 0, 0, d, d); D.carry = c; }
+    x.drawImage(D.carry, 0, 0); mask();
+    o.globalAlpha = .25 + .7 * f; o.drawImage(t, x0, y0);
+    const cx = D.carry.getContext('2d'); cx.globalAlpha = .06 + .5 * (1 - f); cx.drawImage(under, 0, 0); // le pinceau se recharge un peu de ce qu'il traverse
+  } else {
+    x.drawImage(under, 0, 0); x.globalCompositeOperation = D.fx === 'light' ? 'screen' : 'multiply'; x.drawImage(under, 0, 0); mask();
+    o.globalCompositeOperation = 'source-atop'; o.globalAlpha = .03 + .3 * f * S.brush.flow; o.drawImage(t, x0, y0);
+  }
+  o.restore();
 }
 function tipFor(d, hard, color) {
   d = Math.max(1, Math.ceil(d)); const c = document.createElement('canvas'); c.width = c.height = d;

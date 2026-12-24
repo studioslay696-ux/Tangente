@@ -230,7 +230,12 @@ function renderOptions() {
       const s = selected(); if (s.filter(VEC).length > 1 || (s.length === 1 && s[0].type === 'bool')) o.push(g(Object.entries(BOOL_NAMES).map(([k, l]) => ib(k, l, () => boolean(k), { on: s.length === 1 ? s[0].op === k : undefined }))));
     } else o.push(el('span', { class: 'vide' }, 'Rien de sélectionné'));
   } else if (T.px) {
-    const b = S.brush, special = S.quick || maskNode(); if (special) o.push(...paintOptions()); else if (t === 'brush') o.push(g(chip({ type: 'solid', color: b.color, opacity: 1 }, 'Couleur du pinceau', a => openPicker(a, { list: () => [b], done: re }))));
+    const b = S.brush, special = S.quick || maskNode(); if (special) o.push(...paintOptions()); else if (t === 'brush') {
+      o.push(el('div', { class: 'seg' }, [['paint', 'Peindre', 'Pose la couleur du pinceau'], ['mix', 'Mélanger', 'Étale et mélange les couleurs sous le pinceau'], ['light', 'Éclaircir', 'Éclaircit la peinture sous le pinceau'], ['dark', 'Assombrir', 'Assombrit la peinture sous le pinceau']]
+        .map(([k, l, ti]) => el('button', { type: 'button', style: 'padding:4px 9px', title: ti, 'aria-pressed': String((b.mode || 'paint') === k), onclick: () => { b.mode = k; re(); } }, l))));
+      if ((b.mode || 'paint') === 'paint') o.push(g(chip({ type: 'solid', color: b.color, opacity: 1 }, 'Couleur du pinceau', a => openPicker(a, { list: () => [b], done: re }))));
+      else o.push(num('Force', Math.round((b.force ?? .5) * 100), v => { b.force = v / 100; re(); }, { min: 1, max: 100, unit: ' %', key: 'bforce' }));
+    }
     o.push(num('Taille', b.size, v => { b.size = v; re(); }, { min: 1, max: 600 }), num('Dureté', b.hard * 100, v => { b.hard = v / 100; re(); }, { min: 0, max: 100, unit: ' %' }), num('Opacité', b.opacity * 100, v => { b.opacity = v / 100; re(); }, { min: 1, max: 100, unit: ' %', key: 'bo' }), num('Flux', b.flow * 100, v => { b.flow = v / 100; re(); }, { min: 1, max: 100, unit: ' %' }), num('Lissage', b.smooth * 100, v => { b.smooth = v / 100; re(); }, { min: 0, max: 100, unit: ' %' }));
     if (T.extra) o.push(...T.extra());
     if (t !== 'clone') o.push(...clearBtns());

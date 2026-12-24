@@ -10,7 +10,7 @@ const S = {
   view: { z: 1, x: 0, y: 0 }, outline: false, snap: true, rulers: true,
   fill: { type: 'solid', color: '#2B5FB3', opacity: 1, on: true },
   stroke: { type: 'solid', color: '#17242E', opacity: 1, on: true, width: 2, align: 'center', cap: 'round', join: 'round', dash: [] },
-  brush: { size: 32, hard: 0.8, opacity: 1, flow: 1, smooth: 0.4, color: '#D23B2A' },
+  brush: { size: 32, hard: 0.8, opacity: 1, flow: 1, smooth: 0.4, color: '#D23B2A', mode: 'paint', force: .5 },
   shape: { sides: 6, points: 5, inner: 0.45, radius: 0 },
 };
 let doc = null;
