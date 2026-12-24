@@ -71,7 +71,7 @@ function paintTarget(kind, p) {
 }
 
 // ---------- Sélection pixel ----------
-S.selMode = 'new'; S.selShape = 'rect'; S.selFeather = 0; S.wand = { tol: 32, contig: true, all: true };
+S.selMode = 'new'; S.selShape = 'rect'; S.selFeather = 0; S.wand = { tol: 32, contig: true, all: true, mode: 'add' }; // la baguette ajoute chaque zone cliquée à la sélection
 function selArea(p) {
   const px = selected().filter(n => n.type === 'pixel').map(bounds), b = (p && doc.boards.find(q => inBox(q, p))) || doc.boards[0];
   return unionBox([{ x: b.x, y: b.y, w: b.w, h: b.h }, ...px, doc.sel && area(doc.sel)]);
@@ -95,12 +95,13 @@ function combine(draw, mode, p, label, feather = S.selFeather) {
   else if (mode === 'sub' || mode === 'int') { toast('Commence par créer une sélection'); return; }
   x.drawImage(part, 0, 0); setSelection(s, false, label);
 }
-const selMode = e => e.shiftKey && e.altKey ? 'int' : e.shiftKey ? 'add' : e.altKey ? 'sub' : S.selMode;
+const selMode = (e, def = S.selMode) => e.shiftKey && e.altKey ? 'int' : e.shiftKey ? 'add' : e.altKey ? 'sub' : def;
 const deselect = () => { if (doc.sel) { doc.sel = null; S.quick = false; commit('Désélectionner'); } };
 const hasSel = () => doc.sel || (toast('Fais d’abord une sélection avec les outils rouges'), null);
 
-const selOpts = () => [
-  el('div', { class: 'seg' }, [['new', 'Nouvelle'], ['add', 'Ajouter'], ['sub', 'Retirer'], ['int', 'Croiser']].map(([k, l]) => el('button', { type: 'button', style: 'padding:4px 9px', 'aria-pressed': String(S.selMode === k), onclick: () => { S.selMode = k; refresh(); } }, l))),
+// o[key] : mode de la sélection (partagé par le rectangle et le lasso ; la baguette a le sien)
+const selOpts = (o = S, key = 'selMode') => [
+  el('div', { class: 'seg' }, [['new', 'Nouvelle'], ['add', 'Ajouter'], ['sub', 'Retirer'], ['int', 'Croiser']].map(([k, l]) => el('button', { type: 'button', style: 'padding:4px 9px', 'aria-pressed': String(o[key] === k), onclick: () => { o[key] = k; refresh(); } }, l))),
   num('Contour progressif', S.selFeather, v => { S.selFeather = v; refresh(); }, { min: 0, max: 500 }),
   doc?.sel && el('button', { class: 'btn', title: 'Efface les pixels dans la zone (Suppr)', onclick: () => clearCmd(false) }, 'Supprimer dedans'),
   doc?.sel && el('button', { class: 'btn', title: 'Efface les pixels hors de la zone (Maj+Suppr)', onclick: () => clearCmd(true) }, 'Supprimer dehors'),
@@ -139,15 +140,15 @@ tools.lasso = {
   leave() { this.pts = null; },
 };
 tools.wand = {
-  name: 'Baguette magique', key: 'f', cursor: 'crosshair', pix: true, help: 'Clique une couleur pour sélectionner les pixels proches.',
-  opts: () => [...selOpts(), num('Tolérance', S.wand.tol, v => { S.wand.tol = Math.round(v); refresh(); }, { min: 0, max: 255 }), ...[['contig', 'Pixels voisins'], ['all', 'Tous les calques']].map(([k, l]) => el('label', { class: 'case' }, el('input', { type: 'checkbox', checked: S.wand[k], onchange: e => { S.wand[k] = e.target.checked; refresh(); } }), l))],
+  name: 'Baguette magique', key: 'f', cursor: 'crosshair', pix: true, help: 'Chaque clic ajoute la couleur cliquée à la sélection. Alt retire. Ctrl+Maj+A repart de zéro.',
+  opts: () => [...selOpts(S.wand, 'mode'), num('Tolérance', S.wand.tol, v => { S.wand.tol = Math.round(v); refresh(); }, { min: 0, max: 255 }), ...[['contig', 'Pixels voisins'], ['all', 'Tous les calques']].map(([k, l]) => el('label', { class: 'case' }, el('input', { type: 'checkbox', checked: S.wand[k], onchange: e => { S.wand[k] = e.target.checked; refresh(); } }), l))],
   down(e, p) {
     const n = selected().find(q => q.type === 'pixel'); if (!S.wand.all && !n) return toast('Sélectionne un calque pixel, ou coche « Tous les calques »');
     combine((x, part) => {
       const M = x.getTransform(), W = part.width, H = part.height, src = newCanvas(W, H), s = src.getContext('2d', { willReadFrequently: true }); drawDoc(s, [M.a, M.b, M.c, M.d, M.e, M.f], S.wand.all ? {} : { bg: false, nodes: [{ ...n, mask: null, opacity: 1, blend: 'normal', fx: [] }] });
       const q = app([M.a, M.b, M.c, M.d, M.e, M.f], p), hit = flood(s.getImageData(0, 0, W, H).data, W, H, Math.floor(q.x), Math.floor(q.y), S.wand.tol, S.wand.contig); if (!hit) return;
       const im = x.createImageData(W, H); for (let i = 0; i < hit.length; i++) if (hit[i]) im.data[i * 4 + 3] = 255; x.putImageData(im, 0, 0);
-    }, selMode(e), p, 'Baguette magique');
+    }, selMode(e, S.wand.mode || 'add'), p, 'Baguette magique');
   },
 };
 function flood(d, W, H, x, y, tol, contig) {
