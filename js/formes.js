@@ -116,11 +116,23 @@ function latInsert(L, q, col, row) {
   return N;
 }
 const latCorners = L => [latAt(L, 0, 0), latAt(L, L.c, 0), latAt(L, L.c, L.r), latAt(L, 0, L.r)];
+// Chaque segment est recalculé pour passer exactement par l'image de 4 de ses points (bouts, 1/3 et 2/3).
+// Déformer les poignées comme des points les envoyait parfois dans une autre case de la grille : la courbe faisait
+// alors une petite boucle, que les pinceaux calligraphiques remplissaient (bavure).
 const distortMap = (n, F) => {
-  n.subs.forEach(s => s.pts.forEach(p => {
-    const a = F(p), i = F({ x: p.x + p.ix, y: p.y + p.iy }), o = F({ x: p.x + p.ox, y: p.y + p.oy });
-    Object.assign(p, { x: a.x, y: a.y, ix: i.x - a.x, iy: i.y - a.y, ox: o.x - a.x, oy: o.y - a.y }); if (p.k === 's' || p.k === 'u') p.k = 'a';
-  }));
+  n.subs.forEach(s => {
+    const N = segCount(s), A = s.pts.map(p => F(p)), out = [];
+    for (let i = 0; i < N; i++) {
+      const c = seg(s, i), a = A[i], b = A[(i + 1) % s.pts.length], q1 = F(bezAt(c, 1 / 3)), q2 = F(bezAt(c, 2 / 3));
+      const r1 = { x: 27 * q1.x - 8 * a.x - b.x, y: 27 * q1.y - 8 * a.y - b.y }, r2 = { x: 27 * q2.x - a.x - 8 * b.x, y: 27 * q2.y - a.y - 8 * b.y };
+      out.push({ c1: { x: (2 * r1.x - r2.x) / 18, y: (2 * r1.y - r2.y) / 18 }, c2: { x: (2 * r2.x - r1.x) / 18, y: (2 * r2.y - r1.y) / 18 } });
+    }
+    s.pts.forEach((p, i) => {
+      const a = A[i], o = out[i], ii = out[(i - 1 + s.pts.length) % s.pts.length], hasIn = s.closed || i > 0;
+      Object.assign(p, { x: a.x, y: a.y, ox: o ? o.c1.x - a.x : 0, oy: o ? o.c1.y - a.y : 0, ix: hasIn && ii ? ii.c2.x - a.x : 0, iy: hasIn && ii ? ii.c2.y - a.y : 0 });
+      if (p.k === 's' || p.k === 'u') p.k = 'a';
+    });
+  });
 };
 function distortAll(c, F) { if (c.type === 'group') c.children.forEach(k => distortAll(k, F)); else if (c.type === 'path') distortMap(c, F); }
 
