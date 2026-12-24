@@ -61,9 +61,9 @@ function paintTarget(kind, p) {
     if (k.locked || k.hidden) { toast('Ce calque est verrouillé ou caché'); return null; }
     return { T: k.mask, erase: kind === 'eraser' || S.brush.reveal, black: true };
   }
-  let n = selected().find(q => q.type === 'pixel');
+  let n = autoPixel(p);
   if (!n) {
-    if (kind !== 'brush') { toast('Sélectionne d’abord un calque pixel'); return null; }
+    if (kind !== 'brush') { toast('Aucun calque pixel : peins d’abord avec le pinceau'); return null; }
     n = newPixelLayer(doc.boards.find(q => inBox(q, p)) || doc.boards[0]); S.sel = new Set([n.id]); S.pts.clear();
   }
   if (n.locked || n.hidden) { toast('Ce calque est verrouillé ou caché'); return null; }
@@ -72,6 +72,38 @@ function paintTarget(kind, p) {
 
 // ---------- Sélection pixel ----------
 S.selMode = 'new'; S.selShape = 'rect'; S.selFeather = 0; S.wand = { tol: 32, contig: true, all: true, mode: 'add' }; // la baguette ajoute chaque zone cliquée à la sélection
+// Calque pixel visé par les outils rouges sans avoir à le choisir : celui sélectionné, sinon le dernier utilisé
+// s'il touche la zone, sinon le plus haut qui touche la zone (ou le point cliqué), sinon le dernier utilisé ou le plus haut.
+// Il devient le calque sélectionné, pour qu'on voie lequel est touché.
+S.lastPx = null;
+// Cadre de ce qui est vraiment sélectionné (la surface de la sélection couvre souvent tout le plan)
+function selBox() {
+  const s = doc.sel, c = canvasOf(s); if (!c) return null;
+  const f = Math.min(1, 256 / Math.max(c.width, c.height)), t = newCanvas(Math.max(1, Math.round(c.width * f)), Math.max(1, Math.round(c.height * f))), x = t.getContext('2d', { willReadFrequently: true });
+  x.drawImage(c, 0, 0, t.width, t.height); const d = x.getImageData(0, 0, t.width, t.height).data; let x0 = 1e9, y0 = 1e9, x1 = -1, y1 = -1;
+  for (let j = 0; j < t.height; j++) for (let i = 0; i < t.width; i++) if (d[(j * t.width + i) * 4 + 3]) { if (i < x0) x0 = i; if (i > x1) x1 = i; if (j < y0) y0 = j; if (j > y1) y1 = j; }
+  if (x1 < 0) return null; const kx = s.w / t.width, ky = s.h / t.height;
+  return { x: s.m[4] + x0 * kx, y: s.m[5] + y0 * ky, w: (x1 - x0 + 1) * kx, h: (y1 - y0 + 1) * ky };
+}
+function autoPixel(p) {
+  const ok = n => n?.type === 'pixel' && !n.hidden && !n.locked, cur = selected().find(ok);
+  if (cur) { S.lastPx = cur.id; return cur; }
+  if (selected().some(n => n.type === 'pixel')) return null; // calque choisi mais caché ou verrouillé : on ne touche pas aux autres
+  const z = doc.sel ? selBox() : p ? { x: p.x, y: p.y, w: 0, h: 0 } : null;
+  // « touche la zone » : des pixels sont peints dans la zone (les calques couvrent souvent tout le plan)
+  const hit = n => {
+    if (!z) return false; const c = canvasOf(n); if (!c) return false;
+    const k = c.width / n.w, x0 = Math.floor((z.x - n.m[4]) * k), y0 = Math.floor((z.y - n.m[5]) * k), w = Math.max(1, Math.ceil(z.w * k)), h = Math.max(1, Math.ceil(z.h * k));
+    const ax = Math.max(0, x0), ay = Math.max(0, y0), bx = Math.min(c.width, x0 + w), by = Math.min(c.height, y0 + h); if (bx <= ax || by <= ay) return false;
+    const t = newCanvas(Math.min(64, bx - ax), Math.min(64, by - ay)), x = t.getContext('2d', { willReadFrequently: true });
+    x.drawImage(c, ax, ay, bx - ax, by - ay, 0, 0, t.width, t.height); const d = x.getImageData(0, 0, t.width, t.height).data;
+    for (let i = 3; i < d.length; i += 4) if (d[i]) return true; return false;
+  };
+  const px = []; eachNode(n => { if (ok(n)) px.push(n); }); px.reverse();
+  const last = px.find(n => n.id === S.lastPx), n = (last && hit(last) ? last : px.find(hit)) || last || px[0];
+  if (n) { S.lastPx = n.id; S.sel = new Set([n.id]); S.pts?.clear(); }
+  return n || null;
+}
 function selArea(p) {
   const px = selected().filter(n => n.type === 'pixel').map(bounds), b = (p && doc.boards.find(q => inBox(q, p))) || doc.boards[0];
   return unionBox([{ x: b.x, y: b.y, w: b.w, h: b.h }, ...px, doc.sel && area(doc.sel)]);
@@ -147,7 +179,7 @@ tools.wand = {
   name: 'Baguette magique', key: 'f', cursor: 'crosshair', pix: true, help: 'Chaque clic ajoute la couleur cliquée à la sélection. Alt retire. Ctrl+Maj+A repart de zéro.',
   opts: () => [...selOpts(S.wand, 'mode'), num('Tolérance', S.wand.tol, v => { S.wand.tol = Math.round(v); refresh(); }, { min: 0, max: 255 }), ...[['contig', 'Pixels voisins'], ['all', 'Tous les calques']].map(([k, l]) => el('label', { class: 'case' }, el('input', { type: 'checkbox', checked: S.wand[k], onchange: e => { S.wand[k] = e.target.checked; refresh(); } }), l))],
   down(e, p) {
-    const n = selected().find(q => q.type === 'pixel'); if (!S.wand.all && !n) return toast('Sélectionne un calque pixel, ou coche « Tous les calques »');
+    const n = S.wand.all ? null : autoPixel(p); if (!S.wand.all && !n) return toast('Aucun calque pixel : coche « Tous les calques »');
     combine((x, part) => {
       const M = x.getTransform(), W = part.width, H = part.height, src = newCanvas(W, H), s = src.getContext('2d', { willReadFrequently: true }); drawDoc(s, [M.a, M.b, M.c, M.d, M.e, M.f], S.wand.all ? {} : { bg: false, nodes: [{ ...n, mask: null, opacity: 1, blend: 'normal', fx: [] }] });
       const q = app([M.a, M.b, M.c, M.d, M.e, M.f], p), hit = flood(s.getImageData(0, 0, W, H).data, W, H, Math.floor(q.x), Math.floor(q.y), S.wand.tol, S.wand.contig); if (!hit) return;
@@ -192,8 +224,11 @@ function selToPath() {
   const n = addNode({ ...mkPath(subs, [newFill()], [], 'Tracé de la sélection'), rule: 'evenodd' }); doc.sel = null; S.sel = new Set([n.id]); setTool('select'); commit('Convertir la sélection en tracé');
 }
 // Suppr : vide la zone sélectionnée ; outside : vide tout ce qui est hors de la zone. Renvoie false si rien à faire
-function clearPixels(outside = false) {
-  if (!doc.sel) return false; const k = maskNode(), ns = k ? [k.mask] : sels().filter(n => n.type === 'pixel'); if (!ns.length) return false;
+function clearPixels(outside = false, force = false) {
+  if (!doc.sel) return false; const k = maskNode(); let ns = k ? [k.mask] : sels().filter(n => n.type === 'pixel');
+  // aucun calque pixel choisi : on prend celui de la zone, sauf si Suppr vise des objets vectoriels sélectionnés
+  if (!ns.length && (force || !S.sel.size || tools[S.tool]?.px || tools[S.tool]?.pix)) { const n = autoPixel(); if (n) ns = [n]; }
+  if (!ns.length) return false;
   if (ns.some(n => n.locked)) { toast('Ce calque est verrouillé'); return true; }
   ns.forEach(s => editSurface(s, (x, c) => {
     let t = selFor(s, c);
@@ -203,14 +238,14 @@ function clearPixels(outside = false) {
   commit(outside ? (k ? 'Masquer hors de la sélection' : 'Effacer hors de la sélection') : (k ? 'Masquer la sélection' : 'Effacer la sélection')); return true;
 }
 // Boutons de menu et d'options : préviennent s'il manque la sélection ou le calque pixel
-function clearCmd(outside) { if (hasSel() && !clearPixels(outside)) toast('Sélectionne le calque pixel à effacer'); }
+function clearCmd(outside) { if (hasSel() && !clearPixels(outside, true)) toast('Aucun calque pixel à effacer'); }
 function fillPixels() {
-  const k = maskNode(); let n = k ? null : selected().find(q => q.type === 'pixel'); if (!k && !n) { n = newPixelLayer(); S.sel = new Set([n.id]); }
+  const k = maskNode(); let n = k ? null : autoPixel(); if (!k && !n) { n = newPixelLayer(); S.sel = new Set([n.id]); }
   const s = k ? k.mask : n; if (s.locked) return toast('Ce calque est verrouillé');
   editSurface(s, (x, c) => { const t = doc.sel ? selFor(s, c) : newCanvas(c.width, c.height), y = t.getContext('2d'); y.setTransform(1, 0, 0, 1, 0, 0); if (doc.sel) y.globalCompositeOperation = 'source-in'; y.fillStyle = k ? '#000' : col(S.brush.color); y.fillRect(0, 0, c.width, c.height); if (k && S.brush.reveal) x.globalCompositeOperation = 'destination-out'; x.drawImage(t, 0, 0); }); commit('Remplir');
 }
 function layerVia(cut) {
-  const n = selected().find(q => q.type === 'pixel'); if (!hasSel()) return; if (!n) return toast('Sélectionne un calque pixel');
+  if (!hasSel()) return; const n = autoPixel(); if (!n) return toast('Aucun calque pixel à copier');
   const o = freshIds(clone(n)); o.name = n.name + (cut ? ' (découpé)' : ' (copie)'); delete o.mask;
   editSurface(o, (x, c) => { x.globalCompositeOperation = 'destination-in'; x.drawImage(selFor(o, c), 0, 0); }); if (isEmpty(canvasOf(o))) return toast('Ce calque est vide dans la sélection');
   if (cut) { if (n.locked) return toast('Ce calque est verrouillé'); editSurface(n, (x, c) => { x.globalCompositeOperation = 'destination-out'; x.drawImage(selFor(n, c), 0, 0); }); }

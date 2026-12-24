@@ -854,7 +854,7 @@ function newPixelLayer(b = doc.boards[0]) {
   return addNode(mkPixel(addBitmap(c), b.w, b.h, mTrans(b.x, b.y)));
 }
 tools.brush = brushTool('brush', 'Pinceau', 'b', 'Peint sur le calque pixel sélectionné, ou en crée un. [ et ] changent la taille.');
-tools.eraser = brushTool('eraser', 'Gomme', 'e', 'Efface le calque pixel sélectionné. [ et ] changent la taille.');
+tools.eraser = brushTool('eraser', 'Gomme', 'e', 'Efface le calque pixel sélectionné, ou celui sous la zone. [ et ] changent la taille.');
 tools.clone = brushTool('clone', 'Tampon', 's', 'Alt + clic choisit la source, puis peins pour dupliquer.');
 
 // Plan de travail et navigation
