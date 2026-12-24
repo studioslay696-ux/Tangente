@@ -124,33 +124,118 @@ const distortMap = (n, F) => {
 };
 function distortAll(c, F) { if (c.type === 'group') c.children.forEach(k => distortAll(k, F)); else if (c.type === 'path') distortMap(c, F); }
 
+// ---------- Mode Courbe : enveloppe à plat ----------
+// Les formes d'origine restent en mémoire ; chaque réglage les redessine à travers une surface souple qui passe
+// par les nœuds (Catmull-Rom dans les deux sens). Pas de perspective : on courbe dans le plan (arcs, arches, vagues).
+// Les styles tout faits sont des formules exactes ; dès qu'on tire un nœud, la surface suit les nœuds.
+const ENV_STYLES = [['arc', 'Arc'], ['arche', 'Arche'], ['renfle', 'Renflement'], ['gonfle', 'Gonflement'], ['drapeau', 'Drapeau'], ['vague', 'Vague'], ['poisson', 'Poisson'], ['montee', 'Montée']];
+S.env = { style: 'arc', bend: 50, dir: 'h' };
+function envPreset(style, bend, dir, box) {
+  const vert = dir === 'v', W = vert ? box.h : box.w, H = vert ? box.w : box.h, b = clamp(bend, -100, 100) / 100;
+  const f = (u, v) => { // coordonnées locales : x de 0 à W, y de 0 à H, courbure vers le haut quand b > 0
+    const x = u * W, y = v * H, s = 2 * u - 1;
+    switch (style) {
+      case 'arc': { // la ligne du milieu devient un arc de même longueur, les verticales rayonnent du centre
+        const th = Math.abs(b) * Math.PI; if (th < 1e-4) return { x, y };
+        const R = W / th, up = b > 0, yy = up ? y : H - y, r = R + H / 2 - yy, a = (u - .5) * th, Y = H / 2 + R - r * Math.cos(a);
+        return { x: W / 2 + r * Math.sin(a), y: up ? Y : H - Y };
+      }
+      case 'arche': return { x, y: y - b * H * .5 * (1 - s * s) };
+      case 'renfle': return { x, y: H / 2 + (y - H / 2) * (1 + b * (1 - s * s)) };
+      case 'gonfle': { const t = 2 * v - 1; return { x: W / 2 + (x - W / 2) * (1 + b * .5 * (1 - t * t)), y: H / 2 + (y - H / 2) * (1 + b * .5 * (1 - s * s)) }; }
+      case 'drapeau': return { x, y: y - b * H * .5 * Math.sin(2 * Math.PI * u) };
+      case 'vague': return { x, y: y - b * H * .35 * Math.sin(4 * Math.PI * u) };
+      case 'poisson': return { x, y: H / 2 + (y - H / 2) * (1 + b * (.6 * Math.sin(Math.PI * u) - .4 * u)) };
+      case 'montee': return { x, y: y - b * H * .5 * (u * u * (3 - 2 * u)) + b * H * .25 };
+    }
+    return { x, y };
+  };
+  return (u, v) => { const q = vert ? f(v, u) : f(u, v); return vert ? { x: box.x + q.y, y: box.y + q.x } : { x: box.x + q.x, y: box.y + q.y }; };
+}
+const envIdx = (us, u) => { const n = us.length - 1; let k = 0; while (k < n - 1 && u > us[k + 1]) k++; return k + (u - us[k]) / (us[k + 1] - us[k]); };
+function envGet(L, i, j) {
+  if (i < 0) { const a = envGet(L, 0, j), b = envGet(L, 1, j); return { x: 2 * a.x - b.x, y: 2 * a.y - b.y }; }
+  if (i > L.c) { const a = envGet(L, L.c, j), b = envGet(L, L.c - 1, j); return { x: 2 * a.x - b.x, y: 2 * a.y - b.y }; }
+  if (j < 0) { const a = envGet(L, i, 0), b = envGet(L, i, 1); return { x: 2 * a.x - b.x, y: 2 * a.y - b.y }; }
+  if (j > L.r) { const a = envGet(L, i, L.r), b = envGet(L, i, L.r - 1); return { x: 2 * a.x - b.x, y: 2 * a.y - b.y }; }
+  return latAt(L, i, j);
+}
+const crom = (a, b, c, d, t) => { const t2 = t * t, t3 = t2 * t; return { x: .5 * (2 * b.x + (c.x - a.x) * t + (2 * a.x - 5 * b.x + 4 * c.x - d.x) * t2 + (3 * b.x - a.x - 3 * c.x + d.x) * t3), y: .5 * (2 * b.y + (c.y - a.y) * t + (2 * a.y - 5 * b.y + 4 * c.y - d.y) * t2 + (3 * b.y - a.y - 3 * c.y + d.y) * t3) }; };
+function envSurf(E, u, v) {
+  if (E.fn) return E.fn(u, v);
+  const L = E.L, U = envIdx(L.us, u), V = envIdx(L.vs, v), ci = clamp(Math.floor(U), 0, L.c - 1), cj = clamp(Math.floor(V), 0, L.r - 1);
+  const row = j => crom(envGet(L, ci - 1, j), envGet(L, ci, j), envGet(L, ci + 1, j), envGet(L, ci + 2, j), U - ci);
+  return crom(row(cj - 1), row(cj), row(cj + 1), row(cj + 2), V - cj);
+}
+// Nœuds placés sur la surface actuelle, aux positions us × vs
+function envNodes(E, us, vs) { const p = []; for (const v of vs) for (const u of us) p.push(envSurf(E, u, v)); return { c: us.length - 1, r: vs.length - 1, p, us, vs }; }
+const envSpan = n => Array.from({ length: n + 1 }, (_, i) => i / n);
+function envStart() {
+  const ns = selected(), box = unionBox(ns.map(bounds)); if (!box || box.w <= 0 || box.h <= 0) return null;
+  const skipped = new Set(), max = Math.max(2, Math.hypot(box.w, box.h) / 60);
+  const base = ns.map(n => { const c = clone(n); distortLeaf(c, [1, 0, 0, 0, 1, 0, 0, 0, 1], max, skipped); return c; });
+  if (skipped.size) toast('Le texte, les images et les symboles ne se déforment pas : convertis-les d’abord en tracés');
+  const E = { box, base, fn: null, L: null }; E.L = envNodes({ fn: (u, v) => ({ x: box.x + u * box.w, y: box.y + v * box.h }) }, envSpan(S.distGrid.c), envSpan(S.distGrid.r)); return E;
+}
+function envApply(E) {
+  const { box } = E, F = p => envSurf(E, (p.x - box.x) / box.w, (p.y - box.y) / box.h);
+  E.base.forEach(b => { const n = nodeOf(b.id); if (!n) return; const c = clone(b); distortAll(c, F); Object.assign(n, c); });
+}
+const envCopy = E => ({ ...E, L: { ...E.L, p: E.L.p.map(q => ({ ...q })), us: [...E.L.us], vs: [...E.L.vs] } });
+// Point (u, v) de la surface le plus proche d'un clic (recherche sur une grille fine)
+function envFind(E, p) { let best = null, bd = Infinity; for (let j = 0; j <= 40; j++) for (let i = 0; i <= 40; i++) { const q = envSurf(E, i / 40, j / 40), d = dist(q, p); if (d < bd) { bd = d; best = { u: i / 40, v: j / 40, d }; } } return best; }
+
 S.distort = 'free'; S.distGrid = { c: 1, r: 1 };
 tools.distort = {
   name: 'Déformation libre', key: 'shift+d', cursor: 'default',
-  help: 'Glisse un nœud de la grille. Double-clic sur un bord : ajoute une colonne ou une ligne de nœuds. Perspective (ou Maj) : le coin voisin bouge en miroir. Entrée valide.',
+  help: 'Glisse un nœud de la grille. Double-clic sur un bord : ajoute une colonne ou une ligne de nœuds. Courbe : arcs, arches et vagues, à plat. Perspective (ou Maj) : le coin voisin bouge en miroir. Entrée valide.',
   stamp: () => [...S.sel].sort().join() + '@' + hist.cur,
+  curve: () => S.distort === 'curve',
+  env() { // session d'enveloppe liée à l'état courant ; l'annulation retrouve la session de l'état précédent
+    this.envs ||= new Map(); const k = this.stamp();
+    if (!this.envs.has(k)) { const E = S.sel.size ? envStart() : null; if (!E) return null; this.envs.set(k, E); }
+    return this.envs.get(k);
+  },
   lat() {
+    if (this.curve()) return this.env()?.L || null;
     if (this.k !== this.stamp()) { const b = unionBox(selected().map(bounds)); this.L = b && b.w > 0 && b.h > 0 ? latBox(b, S.distGrid.c, S.distGrid.r) : null; this.k = this.stamp(); }
     return this.L;
   },
   quad() { const L = this.lat(); return L && latCorners(L); },
   node(s) { const L = this.lat(), tol = matchMedia('(pointer: coarse)').matches ? 16 : 9; if (!L) return -1; let bi = -1, bd = tol; L.p.forEach((c, i) => { const d = dist(toScr(c), s); if (d < bd) { bd = d; bi = i; } }); return bi; },
   hover(p, s) { return this.node(s) >= 0 ? 'move' : 'default'; },
+  envSet(E, label, key) { envApply(E); commit(label, key); this.envs.set(this.stamp(), E); renderUI(); },
   down(e, p, s) {
     const i = this.node(s), L = this.lat();
-    if (i >= 0) { D = { mode: 'node', i, L0: { ...L, p: L.p.map(c => ({ ...c })) }, p0: p }; return; }
-    if (e.dbl && L) { // double-clic : une colonne (bord haut ou bas), une ligne (bord gauche ou droit), ou les deux dans une case
-      const q = latInv(L, p); if (q && q.u >= -.02 && q.u <= 1.02 && q.v >= -.02 && q.v <= 1.02) {
-        const tol = 10 / S.view.z, a = latEval(L, { ...q, u: q.u, v: 0 }), b = latEval(L, { ...q, u: q.u, v: 1 }), c = latEval(L, { ...q, u: 0, v: q.v }), d = latEval(L, { ...q, u: 1, v: q.v });
-        const onH = Math.min(dist(p, a), dist(p, b)) < tol, onV = Math.min(dist(p, c), dist(p, d)) < tol;
-        q.u = clamp(q.u, .02, .98); q.v = clamp(q.v, .02, .98);
-        this.L = latInsert(L, q, onH || !onV, onV || !onH); S.distGrid = { c: this.L.c, r: this.L.r }; renderUI(); refresh(); return;
+    if (this.curve()) {
+      const E = this.env();
+      if (i >= 0) { D = { mode: 'env', i, E0: E, p0: p }; return; }
+      if (e.dbl && E) { const q = envFind(E, p); if (q && q.d * S.view.z < 40) { // double-clic : colonne et/ou ligne qui passe par là
+        const onH = q.v < .06 || q.v > .94, onV = q.u < .06 || q.u > .94, us = [...E.L.us], vs = [...E.L.vs];
+        if (onH || !onV) { const u = clamp(q.u, .02, .98); if (!us.some(x => Math.abs(x - u) < .02)) { us.push(u); us.sort((a, b) => a - b); } }
+        if (onV || !onH) { const v = clamp(q.v, .02, .98); if (!vs.some(x => Math.abs(x - v) < .02)) { vs.push(v); vs.sort((a, b) => a - b); } }
+        const N = { ...E, L: envNodes(E, us, vs) }; S.distGrid = { c: N.L.c, r: N.L.r }; this.envs.set(this.stamp(), N); renderUI(); refresh(); return;
+      } }
+    } else {
+      if (i >= 0) { D = { mode: 'node', i, L0: { ...L, p: L.p.map(c => ({ ...c })) }, p0: p }; return; }
+      if (e.dbl && L) {
+        const q = latInv(L, p); if (q && q.u >= -.02 && q.u <= 1.02 && q.v >= -.02 && q.v <= 1.02) {
+          const tol = 10 / S.view.z, a = latEval(L, { ...q, v: 0 }), b = latEval(L, { ...q, v: 1 }), c = latEval(L, { ...q, u: 0 }), d = latEval(L, { ...q, u: 1 });
+          const onH = Math.min(dist(p, a), dist(p, b)) < tol, onV = Math.min(dist(p, c), dist(p, d)) < tol;
+          q.u = clamp(q.u, .02, .98); q.v = clamp(q.v, .02, .98);
+          this.L = latInsert(L, q, onH || !onV, onV || !onH); S.distGrid = { c: this.L.c, r: this.L.r }; renderUI(); refresh(); return;
+        }
       }
     }
     const h = hitAt(p); if (h) setSel([h.id]); else setSel([]); this.k = null; refresh();
   },
   move(e, p) {
-    if (!D) return; const L0 = D.L0;
+    if (!D) return;
+    if (D.mode === 'env') {
+      if (!D.did && dist(p, D.p0) * S.view.z < 2) return;
+      const E = envCopy(D.E0), t = snapPt(p, e); E.fn = null; E.L.p[D.i] = { x: t.x, y: t.y }; envApply(E); D.E = E; D.did = true; refresh({ ui: false }); return;
+    }
+    const L0 = D.L0;
     if (!D.orig) { // premier mouvement : les formes deviennent des tracés, découpés assez finement
       if (dist(p, D.p0) * S.view.z < 2) return;
       const b = unionBox(selected().map(bounds)), skipped = new Set(); D.max = Math.max(3, Math.hypot(b.w, b.h) / 10 / Math.max(L0.c, L0.r));
@@ -166,9 +251,7 @@ tools.distort = {
       q[ci] = horiz ? { x: q0[ci].x + dx, y: q0[ci].y } : { x: q0[ci].x, y: q0[ci].y + dy };
       q[j] = horiz ? { x: q0[j].x - dx, y: q0[j].y } : { x: q0[j].x, y: q0[j].y - dy };
       const H = homog(q0, q); if (!H) return; L.p = L0.p.map(c => hApp(H, c)); F = c => hApp(H, c);
-    } else if (L0.c === 1 && L0.r === 1) { // une seule case : homographie, les droites restent droites
-      L.p[D.i] = { x: t.x, y: t.y }; const H = homog(q0, latCorners(L)); if (!H) return; F = c => hApp(H, c);
-    } else {
+    } else { // à plat : chaque case suit ses quatre nœuds (bilinéaire), sans effet de profondeur
       L.p[D.i] = { x: t.x, y: t.y };
       F = c => { const k = c.x + ',' + c.y; let w = D.cache.get(k); if (!w) { w = latInv(L0, c); D.cache.set(k, w); } return w ? latEval(L, w) : c; };
     }
@@ -178,26 +261,46 @@ tools.distort = {
   },
   up() {
     const d = D; D = null; snapLines = []; if (!d?.did) return;
+    if (d.mode === 'env') { commit('Enveloppe'); this.envs.set(this.stamp(), d.E); return; }
     commit(S.distort === 'persp' ? 'Perspective' : 'Déformation libre'); this.L = d.L; this.k = this.stamp();
   },
   overlay(ctx) {
-    const L = D?.L || this.lat(); if (!L) return; const s = L.p.map(toScr), at = (i, j) => s[j * (L.c + 1) + i];
+    const E = this.curve() ? (D?.E || this.env()) : null, L = E ? E.L : D?.L || this.lat(); if (!L) return;
+    const s = L.p.map(toScr), at = (i, j) => s[j * (L.c + 1) + i];
     ctx.save(); ctx.strokeStyle = BLEU;
-    if (L.c === 1 && L.r === 1) { const H = homog([{ x: 0, y: 0 }, { x: 1, y: 0 }, { x: 1, y: 1 }, { x: 0, y: 1 }], latCorners(L)); if (H) { ctx.globalAlpha = .4; ctx.lineWidth = 1; for (const t of [1 / 3, 2 / 3]) { line(ctx, toScr(hApp(H, { x: t, y: 0 })), toScr(hApp(H, { x: t, y: 1 }))); line(ctx, toScr(hApp(H, { x: 0, y: t })), toScr(hApp(H, { x: 1, y: t }))); } ctx.globalAlpha = 1; } }
-    for (let j = 0; j <= L.r; j++) for (let i = 0; i <= L.c; i++) { // bords de cases : plus épais sur le pourtour
-      const p = at(i, j); for (const [a, b] of [[i + 1, j], [i, j + 1]]) { if (a > L.c || b > L.r) continue; const edge = (j === b && (j === 0 || j === L.r)) || (i === a && (i === 0 || i === L.c)); ctx.lineWidth = edge ? 1.5 : 1; ctx.globalAlpha = edge ? 1 : .6; line(ctx, p, at(a, b)); }
+    if (E) { // lignes de la grille, suivies sur la surface
+      const curve = (fn, edge) => { ctx.lineWidth = edge ? 1.5 : 1; ctx.globalAlpha = edge ? 1 : .55; ctx.beginPath(); for (let k = 0; k <= 48; k++) { const q = toScr(fn(k / 48)); k ? ctx.lineTo(q.x, q.y) : ctx.moveTo(q.x, q.y); } ctx.stroke(); };
+      L.vs.forEach((v, j) => curve(u => envSurf(E, u, v), j === 0 || j === L.r)); L.us.forEach((u, i) => curve(v => envSurf(E, u, v), i === 0 || i === L.c));
+    } else {
+      if (L.c === 1 && L.r === 1 && S.distort === 'persp') { const H = homog([{ x: 0, y: 0 }, { x: 1, y: 0 }, { x: 1, y: 1 }, { x: 0, y: 1 }], latCorners(L)); if (H) { ctx.globalAlpha = .4; ctx.lineWidth = 1; for (const t of [1 / 3, 2 / 3]) { line(ctx, toScr(hApp(H, { x: t, y: 0 })), toScr(hApp(H, { x: t, y: 1 }))); line(ctx, toScr(hApp(H, { x: 0, y: t })), toScr(hApp(H, { x: 1, y: t }))); } ctx.globalAlpha = 1; } }
+      for (let j = 0; j <= L.r; j++) for (let i = 0; i <= L.c; i++) { // bords de cases : plus épais sur le pourtour
+        const p = at(i, j); for (const [a, b] of [[i + 1, j], [i, j + 1]]) { if (a > L.c || b > L.r) continue; const edge = (j === b && (j === 0 || j === L.r)) || (i === a && (i === 0 || i === L.c)); ctx.lineWidth = edge ? 1.5 : 1; ctx.globalAlpha = edge ? 1 : .6; line(ctx, p, at(a, b)); }
+      }
     }
     ctx.globalAlpha = 1; ctx.lineWidth = 1.5; ctx.fillStyle = '#fff';
     for (let j = 0; j <= L.r; j++) for (let i = 0; i <= L.c; i++) { const p = at(i, j), corner = (i === 0 || i === L.c) && (j === 0 || j === L.r); if (corner) { ctx.fillRect(p.x - 5, p.y - 5, 10, 10); ctx.strokeRect(p.x - 5, p.y - 5, 10, 10); } else { ctx.beginPath(); ctx.arc(p.x, p.y, 4, 0, 7); ctx.fill(); ctx.stroke(); } }
     ctx.restore();
   },
+  preset(key) { // style tout fait : formule exacte, nœuds posés dessus pour pouvoir retoucher ensuite
+    const E0 = this.env(); if (!E0) return; const v = S.env.dir === 'v', fn = envPreset(S.env.style, S.env.bend, S.env.dir, E0.box);
+    const c = Math.max(S.distGrid.c, v ? 3 : 6), r = Math.max(S.distGrid.r, v ? 6 : 3), E = { ...E0, fn, L: null }; E.L = envNodes(E, envSpan(c), envSpan(r)); S.distGrid = { c, r };
+    this.envSet(E, 'Enveloppe : ' + ENV_STYLES.find(s => s[0] === S.env.style)[1], key);
+  },
   opts() {
-    const re = () => renderUI(), L = S.sel.size ? this.lat() : null;
-    const fine = (k, l) => num(l, L ? L[k] : S.distGrid[k], v => { v = clamp(Math.round(v), 1, 12); S.distGrid[k] = v; const M = this.lat(); if (M) { this.L = latResample(M, k === 'c' ? v : M.c, k === 'r' ? v : M.r); S.distGrid = { c: this.L.c, r: this.L.r }; } refresh(); }, { min: 1, max: 12, key: 'dg' + k });
-    return [el('div', { class: 'seg' }, [['free', 'Libre'], ['persp', 'Perspective']].map(([v, l]) => el('button', { type: 'button', 'aria-pressed': String(S.distort === v), onclick: () => { S.distort = v; re(); } }, l))),
-      fine('c', 'Colonnes'), fine('r', 'Lignes'),
-      S.sel.size ? el('button', { class: 'btn', type: 'button', title: 'Repartir d’une grille droite autour de la sélection', onclick: () => { this.k = null; refresh(); } }, 'Recadrer') : null,
-      S.sel.size ? el('button', { class: 'btn plein', type: 'button', onclick: () => setTool('select') }, 'Valider') : el('span', { class: 'vide' }, 'Clique l’objet à déformer')].filter(Boolean);
+    const re = () => renderUI(), L = S.sel.size ? this.lat() : null, cv = this.curve();
+    const fine = (k, l) => num(l, L ? L[k] : S.distGrid[k], v => {
+      v = clamp(Math.round(v), 1, 12); S.distGrid[k] = v;
+      if (cv) { const E = this.env(); if (E) { const N = { ...E, L: envNodes(E, k === 'c' ? envSpan(v) : E.L.us, k === 'r' ? envSpan(v) : E.L.vs) }; this.envs.set(this.stamp(), N); } refresh(); return; }
+      const M = this.lat(); if (M) { this.L = latResample(M, k === 'c' ? v : M.c, k === 'r' ? v : M.r); S.distGrid = { c: this.L.c, r: this.L.r }; } refresh();
+    }, { min: 1, max: 12, key: 'dg' + k });
+    const out = [el('div', { class: 'seg' }, [['free', 'Libre'], ['curve', 'Courbe'], ['persp', 'Perspective']].map(([v, l]) => el('button', { type: 'button', 'aria-pressed': String(S.distort === v), onclick: () => { S.distort = v; this.k = null; re(); refresh(); } }, l)))];
+    if (cv && S.sel.size) out.push(pick('Style', S.env.style, ENV_STYLES, v => { S.env.style = v; this.preset(); }),
+      num('Courbure', S.env.bend, v => { S.env.bend = clamp(Math.round(v), -100, 100); this.preset('env-bend'); }, { min: -100, max: 100, unit: ' %', key: 'envb' }),
+      el('div', { class: 'seg' }, [['h', 'Horizontal'], ['v', 'Vertical']].map(([v, l]) => el('button', { type: 'button', 'aria-pressed': String(S.env.dir === v), onclick: () => { S.env.dir = v; this.preset(); } }, l))));
+    out.push(fine('c', 'Colonnes'), fine('r', 'Lignes'),
+      S.sel.size ? el('button', { class: 'btn', type: 'button', title: 'Repartir d’une grille droite autour de la sélection', onclick: () => { this.k = null; this.envs?.delete(this.stamp()); refresh(); } }, 'Recadrer') : null,
+      S.sel.size ? el('button', { class: 'btn plein', type: 'button', onclick: () => setTool('select') }, 'Valider') : el('span', { class: 'vide' }, 'Clique l’objet à déformer'));
+    return out.filter(Boolean);
   },
 };
 addEventListener('keydown', e => {
