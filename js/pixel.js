@@ -103,9 +103,13 @@ const hasSel = () => doc.sel || (toast('Fais d’abord une sélection avec les o
 const selOpts = (o = S, key = 'selMode') => [
   el('div', { class: 'seg' }, [['new', 'Nouvelle'], ['add', 'Ajouter'], ['sub', 'Retirer'], ['int', 'Croiser']].map(([k, l]) => el('button', { type: 'button', style: 'padding:4px 9px', 'aria-pressed': String(o[key] === k), onclick: () => { o[key] = k; refresh(); } }, l))),
   num('Contour progressif', S.selFeather, v => { S.selFeather = v; refresh(); }, { min: 0, max: 500 }),
-  doc?.sel && el('button', { class: 'btn', title: 'Efface les pixels dans la zone (Suppr)', onclick: () => clearCmd(false) }, 'Supprimer dedans'),
-  doc?.sel && el('button', { class: 'btn', title: 'Efface les pixels hors de la zone (Maj+Suppr)', onclick: () => clearCmd(true) }, 'Supprimer dehors'),
+  ...clearBtns(),
 ].filter(Boolean);
+// Supprimer dedans / dehors : sur les outils rouges (sauf le tampon), seulement quand une zone est sélectionnée
+function clearBtns() {
+  return doc?.sel ? [el('button', { class: 'btn', title: 'Efface les pixels dans la zone (Suppr)', onclick: () => clearCmd(false) }, 'Supprimer dedans'),
+    el('button', { class: 'btn', title: 'Efface les pixels hors de la zone (Maj+Suppr)', onclick: () => clearCmd(true) }, 'Supprimer dehors')] : [];
+}
 tools.marquee = {
   name: 'Rectangle de sélection', key: 'u', cursor: 'crosshair', pix: true, help: 'Maj ajoute, Alt retire. Un clic simple désélectionne.',
   opts: () => [el('div', { class: 'seg' }, [['rect', 'Rectangle'], ['ellipse', 'Ellipse']].map(([k, l]) => el('button', { type: 'button', style: 'padding:4px 9px', 'aria-pressed': String(S.selShape === k), onclick: () => { S.selShape = k; refresh(); } }, l))), ...selOpts()],
