@@ -813,7 +813,7 @@ function brushTool(kind, name, key, help) {
       if (this.src) this.off ||= { x: this.src.x - p.x, y: this.src.y - p.y };
       // modes du pinceau qui retouchent les pixels déjà là : mélanger (étaler), éclaircir, assombrir
       const fx = kind === 'brush' && !tg.black && S.brush.mode && S.brush.mode !== 'paint' ? S.brush.mode : null;
-      D = { fx, carry: null, erase: tg.erase, clip: doc.sel && !S.quick ? selFor(n, old) : null, tmp: doc.sel && !S.quick ? mk() : null, old, out, buf, M, k, q: p, left: 0, tip: tipFor(S.brush.size * k, S.brush.hard, kind === 'brush' && !tg.black ? col(S.brush.color) : '#000000') };
+      D = { fx, carry: null, erase: tg.erase, clip: doc.sel && !S.quick ? zoneClip(n, old) : null, tmp: doc.sel && !S.quick ? mk() : null, old, out, buf, M, k, q: p, left: 0, tip: tipFor(S.brush.size * k, S.brush.hard, kind === 'brush' && !tg.black ? col(S.brush.color) : '#000000') };
       this.dab(app(M, p), this.press(e)); this.flush();
     },
     press: e => e.pointerType === 'pen' ? Math.max(.05, e.pressure) : 1,
@@ -866,6 +866,11 @@ function fxDab(p, pr) {
     o.globalCompositeOperation = 'source-atop'; o.globalAlpha = .03 + .3 * f * S.brush.flow; o.drawImage(t, x0, y0);
   }
   o.restore();
+}
+// Où les outils qui peignent ont le droit d'agir : dans la zone sélectionnée, ou hors d'elle (S.brush.zone = 'out')
+function zoneClip(n, c) {
+  const t = selFor(n, c); if (S.brush.zone !== 'out') return t;
+  const x = t.getContext('2d'); x.setTransform(1, 0, 0, 1, 0, 0); x.globalCompositeOperation = 'source-out'; x.fillStyle = '#000'; x.fillRect(0, 0, c.width, c.height); return t;
 }
 function tipFor(d, hard, color) {
   d = Math.max(1, Math.ceil(d)); const c = document.createElement('canvas'); c.width = c.height = d;

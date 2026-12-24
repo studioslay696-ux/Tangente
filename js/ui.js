@@ -238,7 +238,9 @@ function renderOptions() {
     }
     o.push(num('Taille', b.size, v => { b.size = v; re(); }, { min: 1, max: 600 }), num('Dureté', b.hard * 100, v => { b.hard = v / 100; re(); }, { min: 0, max: 100, unit: ' %' }), num('Opacité', b.opacity * 100, v => { b.opacity = v / 100; re(); }, { min: 1, max: 100, unit: ' %', key: 'bo' }), num('Flux', b.flow * 100, v => { b.flow = v / 100; re(); }, { min: 1, max: 100, unit: ' %' }), num('Lissage', b.smooth * 100, v => { b.smooth = v / 100; re(); }, { min: 0, max: 100, unit: ' %' }));
     if (T.extra) o.push(...T.extra());
-    if (t !== 'clone') o.push(...clearBtns());
+    // Dedans / Dehors : ne supprime rien, choisit seulement où l'outil peut agir
+    if (doc.sel && !special) o.push(el('div', { class: 'seg', title: 'Partie de la zone sélectionnée où l’outil peut agir' }, [['in', 'Dedans'], ['out', 'Dehors']]
+      .map(([k, l]) => el('button', { type: 'button', style: 'padding:4px 9px', 'aria-pressed': String((b.zone || 'in') === k), onclick: () => { b.zone = k; re(); } }, l))));
   } else if (T.opts) o.push(...T.opts());
   else if (['pen', 'curve', 'pencil', 'vbrush', 'line'].includes(t)) {
     o.push(defPaint('stroke', t === 'vbrush' ? 'Couleur' : 'Contour'), t === 'vbrush' && brushButton({ ...S.stroke, brush: S.vbrush }, () => ({ ...S.stroke, brush: S.vbrush }), fn => { const q = { brush: S.vbrush }; fn(q); S.vbrush = q.brush || null; renderUI(); }), t === 'vbrush' ? num('Épaisseur', S.vbWidth, v => { S.vbWidth = v; re(); }, { min: .5, max: 500, key: 'vbw' }) : num('Épaisseur', S.stroke.width, v => { S.stroke.width = v; re(); }, { min: .1, max: 500 }), profileButton(S.stroke, () => S.stroke, fn => { fn(S.stroke); re(); })); if (t === 'pencil' || t === 'vbrush') o.push(num('Lissage', S.brush.smooth * 100, v => { S.brush.smooth = v / 100; re(); }, { min: 0, max: 100, unit: ' %' }), el('label', { class: 'case' }, el('input', { type: 'checkbox', checked: S.pressure, onchange: e => { S.pressure = e.target.checked; } }), 'Pression du stylet')); if (penSub()) o.push(el('button', { class: 'btn', onclick: endPen }, 'Terminer'));
