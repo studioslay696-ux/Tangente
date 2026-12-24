@@ -79,7 +79,9 @@ function seamlessTile(src, cx, cy, frac, N = 256) {
 
 // ---------- Vectorisation par couleurs ----------
 // fond : la couleur principale devient un rectangle de fond (photo) ; sans fond, elle est tracée comme les autres (calque détouré)
-function vectorize(cv, k, max = 420, fond = true) {
+// soft : chaque couleur est adoucie d'un léger flou avant le tracé, pour que le contour suive le bord à moins d'un pixel près
+// au lieu de l'escalier des pixels (qui donnait des bosses)
+function vectorize(cv, k, max = 420, fond = true, soft = 0) {
   const s = fitCanvas(cv, max), W = s.width, H = s.height, d = pixels(s).data, pal = dominant(s, k); if (!pal.length) return null;
   let lab = new Int16Array(W * H).fill(-1);
   for (let i = 0; i < W * H; i++) { if (d[i * 4 + 3] < 128) continue; const p = okFromRgb(d[i * 4], d[i * 4 + 1], d[i * 4 + 2]); let b = 0, bd = Infinity; pal.forEach((c, j) => { const v = okD(p, c.ok); if (v < bd) { bd = v; b = j; } }); lab[i] = b; }
@@ -89,8 +91,9 @@ function vectorize(cv, k, max = 420, fond = true) {
   lab = L2;
   const layers = pal.map((c, j) => {
     if (j === 0 && fond) return { hex: c.hex, subs: [{ closed: true, pts: [P(0, 0), P(W, 0), P(W, H), P(0, H)] }] }; // la couleur principale sert de fond : pas de jour entre les zones
-    const m = newCanvas(W, H), x = m.getContext('2d'), im = x.createImageData(W, H); for (let i = 0; i < W * H; i++) if (lab[i] === j) im.data[i * 4 + 3] = 255; x.putImageData(im, 0, 0);
-    return { hex: c.hex, subs: traceAlpha(m, .7) };
+    let m = newCanvas(W, H); const x = m.getContext('2d'), im = x.createImageData(W, H); for (let i = 0; i < W * H; i++) if (lab[i] === j) im.data[i * 4 + 3] = 255; x.putImageData(im, 0, 0);
+    if (soft) { const b = newCanvas(W, H), y = b.getContext('2d'); y.filter = `blur(${soft}px)`; y.drawImage(m, 0, 0); m = b; }
+    return { hex: c.hex, subs: traceAlpha(m, soft ? 1.1 : .7) };
   }).filter(l => l.subs.length);
   return { W, H, layers };
 }
@@ -308,7 +311,7 @@ function vectorizeLayer(k) {
   // on recadre sur le dessin (pixels du calque, avec une petite marge) pour garder toute la finesse disponible
   const q = 1 / f, cx = Math.max(0, Math.floor((x0 - 1) * q)), cy = Math.max(0, Math.floor((y0 - 1) * q)), cw = Math.min(c.width, Math.ceil((x1 + 2) * q)) - cx, ch = Math.min(c.height, Math.ceil((y1 + 2) * q)) - cy;
   const crop = newCanvas(cw, ch); crop.getContext('2d').drawImage(c, -cx, -cy);
-  const r = vectorize(crop, k, 900, !see); if (!r) return toast('Ce calque est vide');
+  const r = vectorize(crop, k, 1600, !see, 1.6); if (!r) return toast('Ce calque est vide');
   const sx = n.w / c.width, sy = n.h / c.height, M = mul(n.m, mul(mTrans(cx * sx, cy * sy), mScale(cw / r.W * sx, ch / r.H * sy)));
   const kids = r.layers.map((l, i) => ({ ...mkPath(mapSubs(l.subs, M), [{ type: 'solid', color: l.hex, opacity: 1, on: true }], [], `Couleur ${i + 1}`), rule: 'evenodd' }));
   if (!kids.length) return toast('Rien à vectoriser');
