@@ -269,7 +269,7 @@ function hitNode(n, p, tol, deep) {
     for (const M of repMats(n)) {
       const q = app(inv(M), p);
       if (n.clip && n.children.length) { const top = n.children.at(-1); if (!mctxIn(top, q)) continue; }
-      for (let i = n.children.length - 1 - (n.clip ? 1 : 0); i >= 0; i--) { const h = hitNode(n.children[i], q, tol, deep); if (h) return deep ? h : n; }
+      for (let i = n.children.length - 1 - (n.clip ? 1 : 0); i >= 0; i--) { const h = hitNode(n.children[i], q, tol, deep); if (h) return deep || n.box ? h : n; } // une boîte laisse cliquer ce qu'elle contient
     }
     return null;
   }
@@ -375,7 +375,7 @@ tools.select = {
     if (!D) return;
     if (D.mode === 'marquee') {
       D.p = p; const b = boxOf([D.p0, p]);
-      S.sel = new Set(D.keep); scopeList().forEach(n => { if (n.hidden || n.locked) return; const q = bounds(n); if (q && hitsBox(q, b)) S.sel.add(n.id); });
+      S.sel = new Set(D.keep); unbox(scopeList()).forEach(n => { if (n.hidden || n.locked) return; const q = bounds(n); if (q && hitsBox(q, b)) S.sel.add(n.id); });
     } else if (D.mode === 'guide') D.g.v = round(D.g.axis === 'x' ? p.x : p.y);
     else if (D.mode === 'move') {
       if (!D.moved) {

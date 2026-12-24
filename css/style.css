@@ -179,6 +179,8 @@ input[type=range] { width: 100%; accent-color: var(--nature-texte); }
 #liste li:hover { background: var(--creux); }
 #liste li.choisi { background: var(--bleu); color: #fff; } #liste li.choisi.px { background: var(--rouge); }
 #liste li.cache .nom { opacity: .5; }
+#liste li.boite { font-weight: 600; } #liste li.boite:not(.choisi) .genre { color: var(--bleu); }
+#liste .compte { font-size: 11px; font-weight: 400; opacity: .6; padding: 0 4px; }
 #liste .genre { width: 18px; height: 18px; flex: none; margin-right: 6px; color: var(--bleu-clair); } #liste .px .genre { color: var(--rouge-clair); }
 [data-theme=sombre] #liste .genre { color: #A8C4FF; } [data-theme=sombre] #liste .px .genre { color: #FFB0A5; }
 #liste .genre svg { width: 18px; height: 18px; } #liste li.choisi .genre { color: #fff; }

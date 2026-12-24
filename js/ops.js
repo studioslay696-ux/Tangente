@@ -26,6 +26,19 @@ function group(clip = false) {
   const g = mkGroup([], clip ? 'Masque d’écrêtage' : 'Groupe'), at = lift(ns); g.children = ns; if (clip) g.clip = true;
   at.insert(g); S.sel = new Set([g.id]); commit(clip ? 'Masque d’écrêtage' : 'Grouper');
 }
+// ---------- Boîtes ----------
+// Comme les collections de Blender : des dossiers pour ranger les calques. Une boîte se plie, se masque et se
+// verrouille d'un coup, mais un clic sur le dessin vise toujours l'objet qu'elle contient, jamais la boîte entière.
+// Une boîte vide reste en place.
+const isBox = n => n?.type === 'group' && !!n.box;
+const unbox = list => list.flatMap(n => isBox(n) ? unbox(n.children) : [n]);
+function newBox() {
+  const ns = sels(), names = []; eachNode(n => { if (isBox(n)) names.push(n); });
+  const b = { ...mkGroup([], nextName(names, 'Boîte')), box: true };
+  if (ns.length) { const at = lift(ns); b.children = ns; at.insert(b); } else doc.nodes.push(b);
+  unfolded.add(b.id); S.scope = null; S.sel = new Set(ns.length ? ns.map(n => n.id) : [b.id]);
+  commit(ns.length ? 'Ranger dans une boîte' : 'Nouvelle boîte'); toast(ns.length ? `Rangé dans « ${b.name} »` : `« ${b.name} » créée : glisse des calques dedans`);
+}
 function ungroup() {
   const gs = need(n => n.children, 'Sélectionne un groupe'); if (!gs.length) return;
   const ids = [];
@@ -114,7 +127,7 @@ function removeSel() {
   const ns = sels(); if (!ns.length) return;
   ns.forEach(n => locate(n.id) && replaceNode(n.id)); prune(); S.sel.clear(); commit('Supprimer');
 }
-function prune(list = doc.nodes) { for (let i = list.length - 1; i >= 0; i--) if (list[i].children) { prune(list[i].children); if (!list[i].children.length) { if (S.scope === list[i].id) S.scope = null; list.splice(i, 1); } } }
+function prune(list = doc.nodes) { for (let i = list.length - 1; i >= 0; i--) if (list[i].children) { prune(list[i].children); if (!list[i].children.length && !list[i].box) { if (S.scope === list[i].id) S.scope = null; list.splice(i, 1); } } }
 let clip = [], clipDefs = null; // les symboles et motifs copiés suivent dans un autre document
 function copy() { const s = selected(); if (!s.length) return false; clip = clone(s); clipDefs = clone({ symbols: doc.symbols || [], patterns: doc.patterns || [], brushes: doc.brushes || [] }); if (doc.edit) for (const k of ['symbols', 'patterns']) clipDefs[k] = clipDefs[k].filter(d => d.id !== doc.edit.id); return true; }
 function paste(inPlace) {
@@ -205,7 +218,7 @@ const CMD = [
   C('dup', 'Dupliquer', () => duplicateSel(), 'ctrl+d'), C('del', 'Supprimer', removeSel, 'delete'),
   C('all', 'Tout sélectionner', () => { if (S.tool === 'direct' && editable().length) { editable().forEach(n => n.subs.forEach((s, si) => s.pts.forEach((_, i) => S.pts.add(pid(n, si, i))))); refresh(); } else setSel(scopeList().filter(n => !n.locked && !n.hidden).map(n => n.id)); }, 'ctrl+a'),
   C('samefill', 'Sélectionner le même remplissage', () => selectSame('fills')), C('samestroke', 'Sélectionner le même contour', () => selectSame('strokes')),
-  C('group', 'Grouper', () => group(), 'ctrl+g'), C('ungroup', 'Dégrouper', ungroup, 'ctrl+shift+g'),
+  C('group', 'Grouper', () => group(), 'ctrl+g'), C('ungroup', 'Dégrouper', ungroup, 'ctrl+shift+g'), C('box', 'Nouvelle boîte (range la sélection)', newBox, 'ctrl+alt+g'),
   C('clip', 'Créer un masque d’écrêtage', () => group(true), 'ctrl+7'),
   C('front', 'Premier plan', () => arrange(2), 'ctrl+shift+]'), C('fwd', 'Avancer', () => arrange(1), 'ctrl+]'), C('bwd', 'Reculer', () => arrange(-1), 'ctrl+['), C('back', 'Arrière-plan', () => arrange(-2), 'ctrl+shift+['),
   C('union', 'Union', () => boolean('union')), C('subtract', 'Soustraction', () => boolean('subtract')), C('intersect', 'Intersection', () => boolean('intersect')), C('exclude', 'Exclusion', () => boolean('exclude')),
@@ -233,7 +246,7 @@ const MENUS = {
   Édition: ['undo', 'redo', '-', 'cut', 'copy', 'paste', 'pastein', 'dup', 'del', '-', 'all', 'samefill', 'samestroke'],
   Objet: ['group', 'ungroup', 'clip', '-', 'symbol', 'symedit', 'symdetach', 'pattern', 'editdone', '-', 'brushart', 'brushpat', 'brushsca', '-', 'blend', 'contrast', '-', 'front', 'fwd', 'bwd', 'back', '-', 'rotr', 'rotl', 'fliph', 'flipv', '-', 'radial', 'mirror', 'grid', '-', 'textpath', 'outtext', 'outkeep', 'raster'],
   Tracé: ['union', 'subtract', 'intersect', 'exclude', '-', 'flatten', 'outline', 'offset', '-', 'simplify', 'join', 'unjoin', 'reverse', '-', 'lpeapply'],
-  Calque: ['newpixel', 'adjust', '-', 'mask', 'maskinv', 'masksel', 'maskapply', 'maskdel', '-', 'pcopy', 'pcut', 'vlayer'],
+  Calque: ['newpixel', 'adjust', 'box', '-', 'mask', 'maskinv', 'masksel', 'maskapply', 'maskdel', '-', 'pcopy', 'pcut', 'vlayer'],
   Sélection: ['pall', 'pnone', 'pinv', '-', 'pgrow', 'pshrink', 'pfeather', 'psmooth', '-', 'player', 'pquick', 'ppath', '-', 'pclear', 'pclearout', 'pfill', 'pcopy', 'pcut', 'mask'],
   Affichage: ['zoomin', 'zoomout', 'fit', 'z100', 'fitsel', '-', 'wire', 'proof', 'gamut', 'snap', 'showgrid', 'rulers', 'noguides', '-', 'theme', 'hist', 'palette'],
 };

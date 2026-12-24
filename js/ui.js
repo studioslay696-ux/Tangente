@@ -35,7 +35,7 @@ const ICO = {
   eye: '<path d="M2.500 10S5 5.500 10 5.500 17.500 10 17.500 10 15 14.500 10 14.500 2.500 10 2.500 10z"/><circle cx="10" cy="10" r="2"/>', eyeoff: '<path d="M2.500 10S5 5.500 10 5.500 17.500 10 17.500 10 15 14.500 10 14.500 2.500 10 2.500 10zM4 16L16 4"/>',
   lock: '<rect x="5" y="9" width="10" height="7"/><path d="M7 9V6.500a3 3 0 0 1 6 0V9"/>', unlock: '<rect x="5" y="9" width="10" height="7"/><path d="M7 9V6.500a3 3 0 0 1 5.800-1"/>',
   plus: '<path d="M10 4.500v11M4.500 10h11"/>', minus: '<path d="M4.500 10h11"/>', up: '<path d="M5.500 12L10 7.500l4.500 4.500"/>', down: '<path d="M5.500 8L10 12.500l4.500-4.500"/>', close: '<path d="M5.500 5.500l9 9M14.500 5.500l-9 9"/>', chev: '<path d="M8 5.500l4.500 4.500L8 14.500"/>', pin: '<circle cx="10" cy="7" r="3.500"/><path d="M10 10.500V17"/>',
-  group: '<rect x="3.500" y="3.500" width="8" height="8"/><rect x="8.500" y="8.500" width="8" height="8"/>', clip: '<circle cx="10" cy="10" r="4.500"/><path d="M3 7V3h4M13 3h4v4M17 13v4h-4M7 17H3v-4"/>', trash: '<path d="M4 6h12M8 6V4h4v2M5.500 6l1 11h7l1-11"/>',
+  group: '<rect x="3.500" y="3.500" width="8" height="8"/><rect x="8.500" y="8.500" width="8" height="8"/>', box: '<path d="M3 6.500h14V16H3zM3 6.500l2-3h10l2 3M8 10h4"/>', clip: '<circle cx="10" cy="10" r="4.500"/><path d="M3 7V3h4M13 3h4v4M17 13v4h-4M7 17H3v-4"/>', trash: '<path d="M4 6h12M8 6V4h4v2M5.500 6l1 11h7l1-11"/>',
   newpixel: '<path d="M3.500 3.500h13v13h-13z"/><path class="p" d="M3.500 10H10v6.500H3.500zM10 3.500h6.500V10H10z"/>', adjust: '<circle cx="10" cy="10" r="6.500"/><path class="p" d="M10 3.500a6.500 6.500 0 0 1 0 13z"/>',
   union: '<path d="M3.500 3.500h9v4h4v9h-9v-4h-4z"/>', subtract: '<path d="M3.500 3.500h9v4h-5v5h-4z"/><path stroke-dasharray="1.500 2.500" d="M12.500 7.500h4v9h-9v-4"/>', intersect: '<path class="p" d="M7.500 7.500h5v5h-5z"/><path stroke-dasharray="1.500 2.500" d="M3.500 3.500h9v9h-9zM7.500 7.500h9v9h-9z"/>', exclude: '<path d="M3.500 3.500h9v9h-9zM7.500 7.500h9v9h-9z"/><path stroke-width="2.500" d="M8.500 11.500l3-3"/>',
   al0: '<path d="M4 3v14M6.500 6h9M6.500 13h5" stroke-width="2"/>', al1: '<path d="M10 3v14M5 6h10M7 13h6" stroke-width="2"/>', al2: '<path d="M16 3v14M4.500 6h9M8.500 13h5" stroke-width="2"/>',
@@ -193,7 +193,7 @@ $('#palette').addEventListener('click', e => { if (e.target === e.currentTarget)
 // ---------- Barre d'outils ----------
 const RAIL = { vec: ['select', 'direct', 'pen', 'curve', 'pencil', 'vbrush', 'veraser', 'line', 'rect', 'ellipse', 'polygon', 'star', 'text', 'builder', 'scissors', 'knife', 'width', 'distort', 'gradient', 'mesh', 'picker'], neutre: ['board', 'crop', 'hand'], pix: ['marquee', 'lasso', 'wand', 'brush', 'eraser', 'heal', 'clone'] };
 for (const [z, ids] of Object.entries(RAIL)) $('#outils').append(el('div', { class: z, role: 'group', 'aria-label': { vec: 'Outils vectoriels', neutre: 'Navigation', pix: 'Outils pixel' }[z] }, ids.map(id => el('button', { type: 'button', 'data-t': id, title: `${tools[id].name} (${tools[id].key.toUpperCase()})`, 'aria-label': tools[id].name, onclick: () => setTool(S.tool === id && id !== 'select' ? 'select' : id) }, icon(id)))));
-const CMDICO = { undo: 'undo', redo: 'redo', newpixel: 'newpixel', adjust: 'adjust', group: 'group', clip: 'clip', mask: 'mask', del: 'trash', hist: 'close' };
+const CMDICO = { undo: 'undo', redo: 'redo', newpixel: 'newpixel', adjust: 'adjust', group: 'group', box: 'box', clip: 'clip', mask: 'mask', del: 'trash', hist: 'close' };
 $('#rouvrir-histo').prepend(icon('up')); $('#rouvrir-histo').addEventListener('click', () => cmd('hist').run());
 document.querySelectorAll('[data-cmd]').forEach(b => { const c = cmd(b.dataset.cmd), l = c.id === 'hist' ? 'Masquer l’historique' : c.label; b.type = 'button'; b.addEventListener('click', () => c.run()); if (CMDICO[c.id]) { b.append(icon(CMDICO[c.id])); b.title = l + (c.key ? ` (${keyName(c.key)})` : ''); b.setAttribute('aria-label', l); } });
 
@@ -337,15 +337,15 @@ function fxPanel(n) {
 
 // ---------- Calques ----------
 const unfolded = new Set(); let dragId = null;
-const glyphOf = n => n.type === 'shape' ? n.kind : n.type === 'bool' ? n.op : n.type === 'pixel' ? 'newpixel' : n.type === 'group' ? (n.clip ? 'clip' : 'group') : n.type;
+const glyphOf = n => n.type === 'shape' ? n.kind : n.type === 'bool' ? n.op : n.type === 'pixel' ? 'newpixel' : n.type === 'group' ? (n.box ? 'box' : n.clip ? 'clip' : 'group') : n.type;
 function renderLayers() {
   const ul = $('#liste'), top = ul.scrollTop, q = norm($('#filtre').value.trim()), out = [];
   const openTo = id => { for (let p = locate(id)?.parent; p; p = locate(p.id)?.parent) unfolded.add(p.id); }; if (!q) S.sel.forEach(openTo);
   const row = (n, d) => {
     if (!q || norm(n.name).includes(q)) {
-      const sel = S.sel.has(n.id), open = unfolded.has(n.id), li = el('li', { class: [sel && 'choisi', isPixel(n) && 'px', n.hidden && 'cache'].filter(Boolean).join(' '), style: `--n:${q ? 0 : d}`, draggable: 'true' },
+      const sel = S.sel.has(n.id), open = unfolded.has(n.id), li = el('li', { class: [sel && 'choisi', isPixel(n) && 'px', n.hidden && 'cache', n.box && 'boite'].filter(Boolean).join(' '), style: `--n:${q ? 0 : d}`, draggable: 'true' },
         n.children && !q ? el('button', { class: 'ico plier', 'aria-label': open ? 'Replier' : 'Déplier', 'aria-expanded': String(open), onclick: () => { open ? unfolded.delete(n.id) : unfolded.add(n.id); renderLayers(); } }, icon('chev')) : null, el('span', { class: 'genre' }, icon(glyphOf(n))),
-        el('button', { class: 'nom', 'aria-pressed': String(sel), title: 'Double-clic pour renommer', onclick: e => { if (e.shiftKey || e.ctrlKey || e.metaKey) { sel ? S.sel.delete(n.id) : S.sel.add(n.id); refresh(); } else { S.scope = locate(n.id)?.parent?.type === 'group' ? locate(n.id).parent.id : null; setSel([n.id]); } }, ondblclick: () => rename(n) }, n.name), n.mask && maskChip(n),
+        el('button', { class: 'nom', 'aria-pressed': String(sel), title: 'Double-clic pour renommer', onclick: e => { if (e.shiftKey || e.ctrlKey || e.metaKey) { sel ? S.sel.delete(n.id) : S.sel.add(n.id); refresh(); } else { const par = locate(n.id)?.parent; S.scope = par?.type === 'group' && !par.box ? par.id : null; setSel([n.id]); } }, ondblclick: () => rename(n) }, n.name), n.box && el('span', { class: 'compte', title: 'Calques dans la boîte' }, String(n.children.length)), n.mask && maskChip(n),
         ib(n.locked ? 'lock' : 'unlock', n.locked ? 'Déverrouiller' : 'Verrouiller', () => { n.locked = !n.locked; commit(n.locked ? 'Verrouiller' : 'Déverrouiller'); }, { class: n.locked ? 'fixe' : '' }), ib(n.hidden ? 'eyeoff' : 'eye', n.hidden ? 'Afficher' : 'Masquer', () => { n.hidden = !n.hidden; commit(n.hidden ? 'Masquer' : 'Afficher'); }, { class: n.hidden ? 'fixe' : '' }));
       li.dataset.id = n.id; out.push(li);
     }

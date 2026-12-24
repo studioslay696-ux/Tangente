@@ -13,7 +13,7 @@ function vecTargets() {
   (S.sel.size ? selected() : doc.nodes).forEach(go); return out;
 }
 function dropNode(id) { const q = locate(id); if (q) q.list.splice(q.i, 1); S.sel.delete(id); }
-function pruneGroups(list = doc.nodes) { for (let i = list.length - 1; i >= 0; i--) { const n = list[i]; if (n.type === 'group') { pruneGroups(n.children); if (!n.children.length || (n.clip && n.children.length < 2)) { list.splice(i, 1); S.sel.delete(n.id); } } } }
+function pruneGroups(list = doc.nodes) { for (let i = list.length - 1; i >= 0; i--) { const n = list[i]; if (n.type === 'group') { pruneGroups(n.children); if ((!n.children.length && !n.box) || (n.clip && n.children.length < 2)) { list.splice(i, 1); S.sel.delete(n.id); } } } }
 const circleSub = (c, r) => { const u = r * KAPPA; return { closed: true, pts: [P(c.x + r, c.y, 's', 0, -u, 0, u), P(c.x, c.y + r, 's', u, 0, -u, 0), P(c.x - r, c.y, 's', 0, u, 0, -u), P(c.x, c.y - r, 's', -u, 0, u, 0)] }; };
 // Le trait de la souris devient une courbe lisse
 function smoothLine(pts) { const it = new paper.Path({ segments: pts.map(q => [q.x, q.y]), insert: false }); if (pts.length > 2) it.simplify(1.2 / S.view.z); return fromPaper(it)[0] || { closed: false, pts: pts.map(q => P(q.x, q.y)) }; }
