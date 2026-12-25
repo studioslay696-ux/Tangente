@@ -200,6 +200,7 @@ document.querySelectorAll('[data-cmd]').forEach(b => { const c = cmd(b.dataset.c
 // ---------- Rendu de l'interface ----------
 function renderUI() {
   if (!doc) return;
+  meshResume();
   if (hold) { held = true; return; }
   const act = document.activeElement, fk = act?.dataset?.k, inside = act?.closest?.('#inspecteur, #options');
   const px = tools[S.tool].px || tools[S.tool].pix || (S.sel.size > 0 && selected().every(isPixel)); document.body.classList.toggle('pixel', !!px);

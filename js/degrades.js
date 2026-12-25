@@ -167,7 +167,7 @@ tools.mesh = {
   // L'objet en cours d'édition reste le même jusqu'à Valider, quoi qu'on clique à côté
   target() { const k = S.meshObj && nodeOf(S.meshObj); return k && this.meshOf(k) ? k : selected().find(n => VEC(n) && n.fills); },
   enter() { S.meshObj = null; S.meshSel = new Set(); },
-  leave() { S.meshObj = null; S.meshSel = new Set(); },
+  leave() { S.meshObj = null; S.meshSel = new Set(); meshResume.k = [...S.sel].join(); },
   meshOf(n) { return n?.fills.find(f => f.type === 'mesh' && isOn(f)); },
   world(n, p, q) { const { box, M } = gradPts(p, n); return app(M, { x: box.x + q.x * box.w, y: box.y + q.y * box.h }); },
   hitPt(n, s) { const m = this.meshOf(n); if (!m) return -1; let b = -1, bd = matchMedia('(pointer: coarse)').matches ? 16 : 9; m.pts.forEach((q, i) => { const d = dist(toScr(this.world(n, m, q)), s); if (d < bd) { bd = d; b = i; } }); return b; },
@@ -176,18 +176,18 @@ tools.mesh = {
     S.meshSel ||= new Set(); let n = this.target(), i = this.hitPt(n, s);
     // Nœud : Maj ajoute ou retire, sinon on le prend (et on garde les autres s'il en faisait partie) ; on glisse tous les nœuds pris
     if (i >= 0) {
-      S.meshObj = n.id;
+      S.meshObj = n.id; this.meshOf(n).edit = true;
       if (e.shiftKey) { if (S.meshSel.has(i)) S.meshSel.delete(i); else S.meshSel.add(i); D = { n, pick: true }; renderUI(); refresh({ ui: false }); return; }
       if (!S.meshSel.has(i)) S.meshSel = new Set([i]);
       const m = this.meshOf(n); D = { n, p0: p, orig: [...S.meshSel].map(k => [k, m.pts[k].x, m.pts[k].y]) }; renderUI(); refresh({ ui: false }); return;
     }
     // Filet en cours d'édition : à côté d'un nœud, on trace un cadre pour prendre plusieurs nœuds (un simple clic les lâche)
-    if (n && this.meshOf(n)) { S.meshObj = n.id; D = { n, marquee: true, p0: p, p, keep: e.shiftKey ? new Set(S.meshSel) : new Set() }; if (!e.shiftKey) S.meshSel = new Set(); renderUI(); refresh({ ui: false }); return; }
+    if (n && this.meshOf(n)) { S.meshObj = n.id; this.meshOf(n).edit = true; D = { n, marquee: true, p0: p, p, keep: e.shiftKey ? new Set(S.meshSel) : new Set() }; if (!e.shiftKey) S.meshSel = new Set(); renderUI(); refresh({ ui: false }); return; }
     const h = hitAt(p, { deep: true, list: doc.nodes });
     if (!h || !VEC(h) || !h.fills) { if (!h) { setSel([]); S.meshSel = new Set(); } else toast('Le filet se pose sur une forme ou un tracé'); return; }
     if (h !== n) { setSel([h.id]); n = h; S.meshSel = new Set(); }
     S.meshObj = n.id;
-    if (!this.meshOf(n)) { n.fills = n.fills.filter(f => f.type !== 'mesh'); n.fills.push(newMesh(n, S.mesh.rows, S.mesh.cols)); S.meshSel = new Set(); commit('Filet de dégradé'); }
+    if (!this.meshOf(n)) { n.fills = n.fills.filter(f => f.type !== 'mesh'); n.fills.push({ ...newMesh(n, S.mesh.rows, S.mesh.cols), edit: true }); S.meshSel = new Set(); commit('Filet de dégradé'); }
   },
   move(e, p) {
     if (!D || D.pick) return; const m = this.meshOf(D.n); if (!m) return;
@@ -200,16 +200,18 @@ tools.mesh = {
     D.orig.forEach(([k, x, y]) => { const q = m.pts[k]; if (q) { q.x = x + dx; q.y = y + dy; } }); D.did = true; refresh({ ui: false });
   },
   up() { const d = D; D = null; if (d?.marquee) { renderUI(); refresh({ ui: false }); } else if (d?.did) commit(d.orig.length > 1 ? 'Déplacer des nœuds du filet' : 'Déplacer un nœud du filet'); },
-  overlay(ctx) {
-    const n = this.target(), m = this.meshOf(n); if (!m) return; const get = meshVals(m), W = (u, v) => { const e = meshEval(m, u, v, get); return toScr(this.world(n, m, { x: e[0], y: e[1] })); };
+  overlay(ctx) { const n = this.target(); if (n) this.draw(ctx, n, true); eachNode(k => { if (k !== n && !k.hidden && this.meshOf(k)?.edit) this.draw(ctx, k, false); }); },
+  // Grille du filet ; live : l'objet édité (nœuds pris en bleu, cadre de sélection)
+  draw(ctx, n, live) {
+    const m = this.meshOf(n); if (!m) return; const get = meshVals(m), W = (u, v) => { const e = meshEval(m, u, v, get); return toScr(this.world(n, m, { x: e[0], y: e[1] })); };
     const curve = pts => { ctx.beginPath(); pts.forEach((q, k) => k ? ctx.lineTo(q.x, q.y) : ctx.moveTo(q.x, q.y)); ctx.stroke(); }, N = 16;
     for (const [w, c] of [[3, 'rgba(255,255,255,.8)'], [1, BLEU]]) {
       ctx.lineWidth = w; ctx.strokeStyle = c;
       for (let j = 0; j <= m.rows; j++) curve(Array.from({ length: m.cols * N + 1 }, (_, k) => W(k / N, j)));
       for (let i = 0; i <= m.cols; i++) curve(Array.from({ length: m.rows * N + 1 }, (_, k) => W(i, k / N)));
     }
-    if (D?.marquee) { const a = toScr(D.p0), b = toScr(D.p); ctx.save(); ctx.setLineDash([4, 3]); ctx.lineWidth = 1; ctx.strokeStyle = BLEU; ctx.fillStyle = 'rgba(40,110,240,.08)'; ctx.fillRect(a.x, a.y, b.x - a.x, b.y - a.y); ctx.strokeRect(a.x, a.y, b.x - a.x, b.y - a.y); ctx.restore(); }
-    m.pts.forEach((q, i) => { const s = toScr(this.world(n, m, q)), on = S.meshSel?.has(i); dot(ctx, s, on ? 8 : 6, '#fff', BLEU); dot(ctx, s, on ? 6 : 4, col(q.c), on ? BLEU : 'rgba(0,0,0,.25)'); });
+    if (live && D?.marquee) { const a = toScr(D.p0), b = toScr(D.p); ctx.save(); ctx.setLineDash([4, 3]); ctx.lineWidth = 1; ctx.strokeStyle = BLEU; ctx.fillStyle = 'rgba(40,110,240,.08)'; ctx.fillRect(a.x, a.y, b.x - a.x, b.y - a.y); ctx.strokeRect(a.x, a.y, b.x - a.x, b.y - a.y); ctx.restore(); }
+    m.pts.forEach((q, i) => { const s = toScr(this.world(n, m, q)), on = live && S.meshSel?.has(i); dot(ctx, s, on ? 8 : 6, '#fff', BLEU); dot(ctx, s, on ? 6 : 4, col(q.c), on ? BLEU : 'rgba(0,0,0,.25)'); });
   },
   // Filet auto : pose un filet s'il n'y en a pas, puis fait épouser le contour à ses nœuds
   autoBtn(main = true) {
@@ -220,11 +222,11 @@ tools.mesh = {
       if (!fitMesh(t, q)) return toast('Il faut une forme fermée pour que le filet la suive');
       if (fresh) q.pts.forEach(p => { p.c = paintColorAt(src, t, this.world(t, q, p)); }); // filet vierge : les couleurs viennent du remplissage, aux nouveaux nœuds
       if (!this.meshOf(t)) { t.fills = t.fills.filter(f => f.type !== 'mesh'); t.fills.push(q); }
-      S.meshSel = new Set(); commit('Filet auto');
+      q.edit = true; S.meshSel = new Set(); commit('Filet auto');
     } }, 'Filet auto');
   },
   // Valider : le filet est déjà enregistré dans le remplissage ; on quitte l'édition et on garde la forme sélectionnée
-  validate() { closePops(); const t = this.target(); S.meshObj = null; S.meshSel = new Set(); if (t) setSel([t.id]); setTool('select'); toast('Filet validé. Pour le retoucher : outil Filet (O)'); },
+  validate() { closePops(); const t = this.target(); if (t) delete this.meshOf(t)?.edit; S.meshObj = null; S.meshSel = new Set(); if (t) setSel([t.id]); setTool('select'); toast('Filet validé. Pour le retoucher : outil Filet (O)'); },
   opts() {
     const n = this.target(), m = this.meshOf(n), re = () => renderUI(), o = [];
     const rc = (k, l) => num(l, m ? m[k] : S.mesh[k], v => { v = Math.round(v); S.mesh[k] = v; const t = this.target(), q = this.meshOf(t); if (q) { remesh(q, k === 'rows' ? v : q.rows, k === 'cols' ? v : q.cols); S.meshSel = new Set(); commit('Filet : ' + l.toLowerCase(), 'mesh' + k); } else re(); }, { min: 1, max: 12, key: 'mesh' + k });
@@ -297,6 +299,15 @@ function blendObjects(steps) {
 }
 let blendSteps = 6;
 CMD.push(C('blend', 'Mélanger deux objets…', () => { if (sels().filter(VEC).length !== 2) return toast('Sélectionne exactement deux formes ou tracés à mélanger'); ask('Nombre d’étapes', blendSteps, v => { blendSteps = clamp(Math.round(v), 1, 200); blendObjects(blendSteps); }); }));
+// Filet pas encore validé : re-sélectionner son objet (outil Sélection) ramène l'outil Filet dessus.
+// On attend la fin du clic ou du glisser ; une sélection déjà vue ne relance rien (sinon on ne pourrait plus quitter l'outil).
+function meshResume() {
+  setTimeout(() => {
+    if (D || S.tool !== 'select' || !doc) return; const k = [...S.sel].join(); if (k === meshResume.k) return; meshResume.k = k;
+    const ns = selected(); if (ns.length === 1 && tools.mesh.meshOf(ns[0])?.edit && !ns[0].locked) { setTool('mesh'); toast('Filet pas encore validé : retouche-le, puis Valider'); }
+  });
+}
+meshResume.k = '';
 // Entrée valide le filet en cours d'édition
 addEventListener('keydown', e => {
   if (S.tool !== 'mesh' || e.key !== 'Enter' || typing(e) || document.querySelector('dialog[open], .pop')) return;
