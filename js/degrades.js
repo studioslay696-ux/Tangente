@@ -163,25 +163,43 @@ function remesh(p, rows, cols) {
 
 S.mesh = { rows: 3, cols: 3 };
 tools.mesh = {
-  name: 'Filet de dégradé', key: 'shift+g', cursor: 'crosshair', help: 'Clique un objet pour y poser un filet. Glisse un nœud pour le déplacer, choisis sa couleur en haut.',
-  target() { return selected().find(n => VEC(n) && n.fills); },
+  name: 'Filet de dégradé', key: 'shift+g', cursor: 'crosshair', help: 'Clique un objet pour y poser un filet. Glisse un nœud pour le déplacer ; Maj+clic ou un cadre en prend plusieurs. Le filet reste en édition jusqu’à Valider.',
+  // L'objet en cours d'édition reste le même jusqu'à Valider, quoi qu'on clique à côté
+  target() { const k = S.meshObj && nodeOf(S.meshObj); return k && this.meshOf(k) ? k : selected().find(n => VEC(n) && n.fills); },
+  enter() { S.meshObj = null; S.meshSel = new Set(); },
+  leave() { S.meshObj = null; S.meshSel = new Set(); },
   meshOf(n) { return n?.fills.find(f => f.type === 'mesh' && isOn(f)); },
   world(n, p, q) { const { box, M } = gradPts(p, n); return app(M, { x: box.x + q.x * box.w, y: box.y + q.y * box.h }); },
   hitPt(n, s) { const m = this.meshOf(n); if (!m) return -1; let b = -1, bd = matchMedia('(pointer: coarse)').matches ? 16 : 9; m.pts.forEach((q, i) => { const d = dist(toScr(this.world(n, m, q)), s); if (d < bd) { bd = d; b = i; } }); return b; },
   hover(p, s) { return this.hitPt(this.target(), s) >= 0 ? 'move' : 'crosshair'; },
   down(e, p, s) {
-    let n = this.target(), i = this.hitPt(n, s);
-    if (i >= 0) { S.meshPt = i; D = { n, i }; renderUI(); refresh({ ui: false }); return; }
+    S.meshSel ||= new Set(); let n = this.target(), i = this.hitPt(n, s);
+    // Nœud : Maj ajoute ou retire, sinon on le prend (et on garde les autres s'il en faisait partie) ; on glisse tous les nœuds pris
+    if (i >= 0) {
+      S.meshObj = n.id;
+      if (e.shiftKey) { if (S.meshSel.has(i)) S.meshSel.delete(i); else S.meshSel.add(i); D = { n, pick: true }; renderUI(); refresh({ ui: false }); return; }
+      if (!S.meshSel.has(i)) S.meshSel = new Set([i]);
+      const m = this.meshOf(n); D = { n, p0: p, orig: [...S.meshSel].map(k => [k, m.pts[k].x, m.pts[k].y]) }; renderUI(); refresh({ ui: false }); return;
+    }
+    // Filet en cours d'édition : à côté d'un nœud, on trace un cadre pour prendre plusieurs nœuds (un simple clic les lâche)
+    if (n && this.meshOf(n)) { S.meshObj = n.id; D = { n, marquee: true, p0: p, p, keep: e.shiftKey ? new Set(S.meshSel) : new Set() }; if (!e.shiftKey) S.meshSel = new Set(); renderUI(); refresh({ ui: false }); return; }
     const h = hitAt(p, { deep: true, list: doc.nodes });
-    if (!h || !VEC(h) || !h.fills) { if (!h) { if (n && this.meshOf(n)) return this.validate(); setSel([]); S.meshPt = null; } else toast('Le filet se pose sur une forme ou un tracé'); return; }
-    if (h !== n) { setSel([h.id]); n = h; S.meshPt = null; }
-    if (!this.meshOf(n)) { n.fills = n.fills.filter(f => f.type !== 'mesh'); n.fills.push(newMesh(n, S.mesh.rows, S.mesh.cols)); S.meshPt = null; commit('Filet de dégradé'); }
+    if (!h || !VEC(h) || !h.fills) { if (!h) { setSel([]); S.meshSel = new Set(); } else toast('Le filet se pose sur une forme ou un tracé'); return; }
+    if (h !== n) { setSel([h.id]); n = h; S.meshSel = new Set(); }
+    S.meshObj = n.id;
+    if (!this.meshOf(n)) { n.fills = n.fills.filter(f => f.type !== 'mesh'); n.fills.push(newMesh(n, S.mesh.rows, S.mesh.cols)); S.meshSel = new Set(); commit('Filet de dégradé'); }
   },
   move(e, p) {
-    if (!D) return; const m = this.meshOf(D.n); if (!m) return; const { box, M } = gradPts(m, D.n), l = app(inv(M), p), q = m.pts[D.i];
-    q.x = (l.x - box.x) / box.w; q.y = (l.y - box.y) / box.h; D.did = true; refresh({ ui: false });
+    if (!D || D.pick) return; const m = this.meshOf(D.n); if (!m) return;
+    if (D.marquee) {
+      D.p = p; const r = { x: Math.min(D.p0.x, p.x), y: Math.min(D.p0.y, p.y), w: Math.abs(p.x - D.p0.x), h: Math.abs(p.y - D.p0.y) };
+      S.meshSel = new Set(D.keep); m.pts.forEach((q, k) => { const w = this.world(D.n, m, q); if (w.x >= r.x && w.x <= r.x + r.w && w.y >= r.y && w.y <= r.y + r.h) S.meshSel.add(k); });
+      D.did = true; refresh({ ui: false }); return;
+    }
+    const { box, M } = gradPts(m, D.n), I = inv(M), a = app(I, D.p0), b = app(I, p), dx = (b.x - a.x) / box.w, dy = (b.y - a.y) / box.h;
+    D.orig.forEach(([k, x, y]) => { const q = m.pts[k]; if (q) { q.x = x + dx; q.y = y + dy; } }); D.did = true; refresh({ ui: false });
   },
-  up() { const d = D; D = null; if (d?.did) commit('Déplacer un nœud du filet'); },
+  up() { const d = D; D = null; if (d?.marquee) { renderUI(); refresh({ ui: false }); } else if (d?.did) commit(d.orig.length > 1 ? 'Déplacer des nœuds du filet' : 'Déplacer un nœud du filet'); },
   overlay(ctx) {
     const n = this.target(), m = this.meshOf(n); if (!m) return; const get = meshVals(m), W = (u, v) => { const e = meshEval(m, u, v, get); return toScr(this.world(n, m, { x: e[0], y: e[1] })); };
     const curve = pts => { ctx.beginPath(); pts.forEach((q, k) => k ? ctx.lineTo(q.x, q.y) : ctx.moveTo(q.x, q.y)); ctx.stroke(); }, N = 16;
@@ -190,7 +208,8 @@ tools.mesh = {
       for (let j = 0; j <= m.rows; j++) curve(Array.from({ length: m.cols * N + 1 }, (_, k) => W(k / N, j)));
       for (let i = 0; i <= m.cols; i++) curve(Array.from({ length: m.rows * N + 1 }, (_, k) => W(i, k / N)));
     }
-    m.pts.forEach((q, i) => { const s = toScr(this.world(n, m, q)), on = i === S.meshPt; dot(ctx, s, on ? 8 : 6, '#fff', BLEU); dot(ctx, s, on ? 6 : 4, col(q.c), on ? BLEU : 'rgba(0,0,0,.25)'); });
+    if (D?.marquee) { const a = toScr(D.p0), b = toScr(D.p); ctx.save(); ctx.setLineDash([4, 3]); ctx.lineWidth = 1; ctx.strokeStyle = BLEU; ctx.fillStyle = 'rgba(40,110,240,.08)'; ctx.fillRect(a.x, a.y, b.x - a.x, b.y - a.y); ctx.strokeRect(a.x, a.y, b.x - a.x, b.y - a.y); ctx.restore(); }
+    m.pts.forEach((q, i) => { const s = toScr(this.world(n, m, q)), on = S.meshSel?.has(i); dot(ctx, s, on ? 8 : 6, '#fff', BLEU); dot(ctx, s, on ? 6 : 4, col(q.c), on ? BLEU : 'rgba(0,0,0,.25)'); });
   },
   // Filet auto : pose un filet s'il n'y en a pas, puis fait épouser le contour à ses nœuds
   autoBtn(main = true) {
@@ -201,19 +220,19 @@ tools.mesh = {
       if (!fitMesh(t, q)) return toast('Il faut une forme fermée pour que le filet la suive');
       if (fresh) q.pts.forEach(p => { p.c = paintColorAt(src, t, this.world(t, q, p)); }); // filet vierge : les couleurs viennent du remplissage, aux nouveaux nœuds
       if (!this.meshOf(t)) { t.fills = t.fills.filter(f => f.type !== 'mesh'); t.fills.push(q); }
-      S.meshPt = null; commit('Filet auto');
+      S.meshSel = new Set(); commit('Filet auto');
     } }, 'Filet auto');
   },
   // Valider : le filet est déjà enregistré dans le remplissage ; on quitte l'édition et on garde la forme sélectionnée
-  validate() { closePops(); S.meshPt = null; setTool('select'); toast('Filet validé. Pour le retoucher : outil Filet (O)'); },
+  validate() { closePops(); const t = this.target(); S.meshObj = null; S.meshSel = new Set(); if (t) setSel([t.id]); setTool('select'); toast('Filet validé. Pour le retoucher : outil Filet (O)'); },
   opts() {
     const n = this.target(), m = this.meshOf(n), re = () => renderUI(), o = [];
-    const rc = (k, l) => num(l, m ? m[k] : S.mesh[k], v => { v = Math.round(v); S.mesh[k] = v; const t = this.target(), q = this.meshOf(t); if (q) { remesh(q, k === 'rows' ? v : q.rows, k === 'cols' ? v : q.cols); S.meshPt = null; commit('Filet : ' + l.toLowerCase(), 'mesh' + k); } else re(); }, { min: 1, max: 12, key: 'mesh' + k });
+    const rc = (k, l) => num(l, m ? m[k] : S.mesh[k], v => { v = Math.round(v); S.mesh[k] = v; const t = this.target(), q = this.meshOf(t); if (q) { remesh(q, k === 'rows' ? v : q.rows, k === 'cols' ? v : q.cols); S.meshSel = new Set(); commit('Filet : ' + l.toLowerCase(), 'mesh' + k); } else re(); }, { min: 1, max: 12, key: 'mesh' + k });
     o.push(rc('rows', 'Rangées'), rc('cols', 'Colonnes'));
     if (!m) { o.push(n ? this.autoBtn() : null, el('span', { class: 'vide' }, n ? 'Clique l’objet pour poser un filet droit, ou Filet auto' : 'Clique l’objet à colorer')); return o.filter(Boolean); }
-    const q = m.pts[S.meshPt];
-    if (q) o.push(el('span', { class: 'vide' }, 'Nœud'), chip({ type: 'solid', color: q.c, opacity: 1 }, 'Couleur du nœud', a => openPicker(a, { list: () => { const t = this.meshOf(this.target()); return t?.pts[S.meshPt] ? [t.pts[S.meshPt]] : []; }, prop: 'c', done: l => commit(l, 'meshc' + S.meshPt) })));
-    else o.push(el('span', { class: 'vide' }, 'Clique un nœud pour sa couleur'));
+    const ks = [...(S.meshSel || [])].filter(k => m.pts[k]), q = m.pts[ks[0]];
+    if (q) o.push(el('span', { class: 'vide' }, ks.length > 1 ? ks.length + ' nœuds' : 'Nœud'), chip({ type: 'solid', color: q.c, opacity: 1 }, ks.length > 1 ? 'Couleur des nœuds choisis' : 'Couleur du nœud', a => openPicker(a, { list: () => { const t = this.meshOf(this.target()); return t ? ks.map(k => t.pts[k]).filter(Boolean) : []; }, prop: 'c', done: l => commit(l, 'meshc' + ks.join('-')) })));
+    else o.push(el('span', { class: 'vide' }, 'Clique un nœud pour sa couleur (Maj ou cadre : plusieurs)'));
     // Fond : les nœuds qui portent la couleur la plus répandue (ceux qu'on n'a pas retouchés) changent ensemble
     const cnt = {}; m.pts.forEach(p => { cnt[p.c] = (cnt[p.c] || 0) + 1; }); const base = Object.keys(cnt).reduce((a, b) => cnt[b] > cnt[a] ? b : a);
     o.push(el('span', { class: 'vide' }, 'Fond'), chip({ type: 'solid', color: base, opacity: 1 }, 'Couleur de fond du filet', a => {
@@ -222,7 +241,7 @@ tools.mesh = {
     }));
     o.push(this.autoBtn(false));
     o.push(el('button', { class: 'btn plein', type: 'button', title: 'Garder le filet et revenir à la sélection (Entrée)', onclick: () => this.validate() }, 'Valider'));
-    o.push(el('button', { class: 'btn', type: 'button', onclick: () => { const t = this.target(); t.fills = t.fills.filter(f => f.type !== 'mesh'); S.meshPt = null; commit('Retirer le filet'); } }, 'Retirer le filet'));
+    o.push(el('button', { class: 'btn', type: 'button', onclick: () => { const t = this.target(); t.fills = t.fills.filter(f => f.type !== 'mesh'); S.meshSel = new Set(); S.meshObj = null; commit('Retirer le filet'); } }, 'Retirer le filet'));
     return o;
   },
 };
