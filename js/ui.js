@@ -339,6 +339,7 @@ function fxPanel(n) {
 const unfolded = new Set(); let dragId = null;
 const glyphOf = n => n.type === 'shape' ? n.kind : n.type === 'bool' ? n.op : n.type === 'pixel' ? 'newpixel' : n.type === 'group' ? (n.box ? 'box' : n.clip ? 'clip' : 'group') : n.type;
 function renderLayers() {
+  if (document.querySelector('#liste input.renomme')) return; // un nom est en cours de saisie : on ne redessine pas la liste sous la souris
   const ul = $('#liste'), top = ul.scrollTop, q = norm($('#filtre').value.trim()), out = [];
   // on déplie jusqu'à la sélection seulement quand elle change : une boîte repliée par l'utilisateur reste repliée
   const openTo = id => { for (let p = locate(id)?.parent; p; p = locate(p.id)?.parent) unfolded.add(p.id); }, sk = [...S.sel].join(); if (!q && sk !== renderLayers.sk) { S.sel.forEach(openTo); renderLayers.sk = sk; }
@@ -346,7 +347,7 @@ function renderLayers() {
     if (!q || norm(n.name).includes(q)) {
       const sel = S.sel.has(n.id), open = unfolded.has(n.id), li = el('li', { class: [sel && 'choisi', isPixel(n) && 'px', n.hidden && 'cache', n.box && 'boite'].filter(Boolean).join(' '), style: `--n:${q ? 0 : d}`, draggable: 'true' },
         n.children && !q ? el('button', { class: 'ico plier', 'aria-label': open ? 'Replier' : 'Déplier', 'aria-expanded': String(open), onclick: () => { open ? unfolded.delete(n.id) : unfolded.add(n.id); renderLayers(); } }, icon('chev')) : null, el('span', { class: 'genre' }, icon(glyphOf(n))),
-        el('button', { class: 'nom', 'aria-pressed': String(sel), title: 'Double-clic pour renommer', onclick: e => { if (e.shiftKey || e.ctrlKey || e.metaKey) { sel ? S.sel.delete(n.id) : S.sel.add(n.id); refresh(); } else { const par = locate(n.id)?.parent; S.scope = par?.type === 'group' && !par.box ? par.id : null; setSel([n.id]); } }, ondblclick: () => rename(n) }, n.name), n.box && el('span', { class: 'compte', title: 'Calques dans la boîte' }, String(n.children.length)), n.mask && maskChip(n),
+        el('button', { class: 'nom', 'aria-pressed': String(sel), title: 'Double-clic pour renommer', onclick: e => { if (e.shiftKey || e.ctrlKey || e.metaKey) { sel ? S.sel.delete(n.id) : S.sel.add(n.id); refresh(); } else { const par = locate(n.id)?.parent; S.scope = par?.type === 'group' && !par.box ? par.id : null; setSel([n.id]); } } }, n.name), n.box && el('span', { class: 'compte', title: 'Calques dans la boîte' }, String(n.children.length)), n.mask && maskChip(n),
         ib(n.locked ? 'lock' : 'unlock', n.locked ? 'Déverrouiller' : 'Verrouiller', () => { n.locked = !n.locked; commit(n.locked ? 'Verrouiller' : 'Déverrouiller'); }, { class: n.locked ? 'fixe' : '' }), ib(n.hidden ? 'eyeoff' : 'eye', n.hidden ? 'Afficher' : 'Masquer', () => { n.hidden = !n.hidden; commit(n.hidden ? 'Masquer' : 'Afficher'); }, { class: n.hidden ? 'fixe' : '' }));
       li.dataset.id = n.id; out.push(li);
     }
@@ -357,8 +358,10 @@ function renderLayers() {
   ul.replaceChildren(...out); ul.scrollTop = top;
   const f = [...S.sel][0]; if (f && f !== renderLayers.last) ul.querySelector(`[data-id="${f}"]`)?.scrollIntoView({ block: 'nearest' }); renderLayers.last = f;
 }
-function rename(n) { const b = document.querySelector(`#liste [data-id="${n.id}"] .nom`); if (!b) return; const i = el('input', { value: n.name, 'aria-label': 'Nom du calque' }); let ok = true; i.addEventListener('keydown', e => { if (e.key === 'Enter') i.blur(); if (e.key === 'Escape') { ok = false; i.blur(); } }); i.addEventListener('blur', () => { const c = nodeOf(n.id); if (ok && c && i.value.trim() && i.value !== c.name) { c.name = i.value.trim(); commit('Renommer'); } else renderLayers(); }); b.closest('li').draggable = false; b.replaceWith(i); i.focus(); i.select(); }
+function rename(n) { const b = document.querySelector(`#liste [data-id="${n.id}"] .nom`); if (!b) return; const i = el('input', { value: n.name, 'aria-label': 'Nom du calque', class: 'renomme' }); let ok = true; i.addEventListener('keydown', e => { if (e.key === 'Enter') i.blur(); if (e.key === 'Escape') { ok = false; i.blur(); } }); i.addEventListener('blur', () => { i.classList.remove('renomme'); const c = nodeOf(n.id); if (ok && c && i.value.trim() && i.value !== c.name) { c.name = i.value.trim(); commit('Renommer'); } else renderLayers(); }); b.closest('li').draggable = false; b.replaceWith(i); i.focus(); i.select(); }
 $('#filtre').addEventListener('input', renderLayers);
+// double-clic écouté sur la liste : le premier clic redessine la ligne, le bouton d'origine n'existe plus au second
+$('#liste').addEventListener('dblclick', e => { const li = e.target.closest('li[data-id]'); if (li && e.target.closest('.nom')) { const n = nodeOf(li.dataset.id); if (n) requestAnimationFrame(() => rename(nodeOf(n.id) || n)); } });
 {
   const ul = $('#liste'), clear = () => ul.querySelectorAll('.avant,.apres,.dans').forEach(l => l.classList.remove('avant', 'apres', 'dans'));
   const zone = (e, li) => { const r = li.getBoundingClientRect(), t = (e.clientY - r.top) / r.height, g = nodeOf(li.dataset.id)?.children; return g && t > .25 && t < .75 ? 'dans' : t < .5 ? 'avant' : 'apres'; };

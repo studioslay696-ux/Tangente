@@ -220,7 +220,7 @@ const CMD = [
   C('dup', 'Dupliquer', () => duplicateSel(), 'ctrl+d'), C('del', 'Supprimer', removeSel, 'delete'),
   C('all', 'Tout sélectionner', () => { if (S.tool === 'direct' && editable().length) { editable().forEach(n => n.subs.forEach((s, si) => s.pts.forEach((_, i) => S.pts.add(pid(n, si, i))))); refresh(); } else setSel(scopeList().filter(n => !n.locked && !n.hidden).map(n => n.id)); }, 'ctrl+a'),
   C('samefill', 'Sélectionner le même remplissage', () => selectSame('fills')), C('samestroke', 'Sélectionner le même contour', () => selectSame('strokes')),
-  C('group', 'Grouper', () => group(), 'ctrl+g'), C('ungroup', 'Dégrouper', ungroup, 'ctrl+shift+g'), C('box', 'Nouvelle boîte (range la sélection)', newBox, 'ctrl+alt+g'),
+  C('group', 'Grouper', () => group(), 'ctrl+g'), C('ungroup', 'Dégrouper', ungroup, 'ctrl+shift+g'), C('box', 'Nouvelle boîte (range la sélection)', newBox, 'ctrl+alt+g'), C('rename', 'Renommer le calque', () => { const n = selected()[0]; if (!n) return toast('Sélectionne un calque à renommer'); for (let p = locate(n.id)?.parent; p; p = locate(p.id)?.parent) unfolded.add(p.id); renderLayers(); rename(n); }, 'f2'),
   C('clip', 'Créer un masque d’écrêtage', () => group(true), 'ctrl+7'),
   C('front', 'Premier plan', () => arrange(2), 'ctrl+shift+]'), C('fwd', 'Avancer', () => arrange(1), 'ctrl+]'), C('bwd', 'Reculer', () => arrange(-1), 'ctrl+['), C('back', 'Arrière-plan', () => arrange(-2), 'ctrl+shift+['),
   C('union', 'Union', () => boolean('union')), C('subtract', 'Soustraction', () => boolean('subtract')), C('intersect', 'Intersection', () => boolean('intersect')), C('exclude', 'Exclusion', () => boolean('exclude')),
@@ -248,7 +248,7 @@ const MENUS = {
   Édition: ['undo', 'redo', '-', 'cut', 'copy', 'paste', 'pastein', 'dup', 'del', '-', 'all', 'samefill', 'samestroke'],
   Objet: ['group', 'ungroup', 'clip', '-', 'symbol', 'symedit', 'symdetach', 'pattern', 'editdone', '-', 'brushart', 'brushpat', 'brushsca', '-', 'blend', 'contrast', '-', 'front', 'fwd', 'bwd', 'back', '-', 'rotr', 'rotl', 'fliph', 'flipv', '-', 'radial', 'mirror', 'grid', '-', 'textpath', 'outtext', 'outkeep', 'raster'],
   Tracé: ['union', 'subtract', 'intersect', 'exclude', '-', 'flatten', 'outline', 'offset', '-', 'simplify', 'join', 'unjoin', 'reverse', '-', 'lpeapply'],
-  Calque: ['newpixel', 'adjust', 'box', '-', 'mask', 'maskinv', 'masksel', 'maskapply', 'maskdel', '-', 'pcopy', 'pcut', 'vlayer'],
+  Calque: ['newpixel', 'adjust', 'box', 'rename', '-', 'mask', 'maskinv', 'masksel', 'maskapply', 'maskdel', '-', 'pcopy', 'pcut', 'vlayer'],
   Sélection: ['pall', 'pnone', 'pinv', '-', 'pgrow', 'pshrink', 'pfeather', 'psmooth', '-', 'player', 'pquick', 'ppath', '-', 'pclear', 'pclearout', 'pfill', 'pcopy', 'pcut', 'mask'],
   Affichage: ['zoomin', 'zoomout', 'fit', 'z100', 'fitsel', '-', 'wire', 'proof', 'gamut', 'snap', 'showgrid', 'rulers', 'noguides', '-', 'theme', 'hist', 'palette'],
 };
