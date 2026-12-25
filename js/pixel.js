@@ -136,6 +136,7 @@ const selOpts = (o = S, key = 'selMode') => [
   el('div', { class: 'seg' }, [['new', 'Nouvelle'], ['add', 'Ajouter'], ['sub', 'Retirer'], ['int', 'Croiser']].map(([k, l]) => el('button', { type: 'button', style: 'padding:4px 9px', 'aria-pressed': String(o[key] === k), onclick: () => { o[key] = k; refresh(); } }, l))),
   num('Contour progressif', S.selFeather, v => { S.selFeather = v; refresh(); }, { min: 0, max: 500 }),
   ...clearBtns(),
+  doc?.sel && el('button', { class: 'btn', title: 'Enlève la zone sélectionnée (Échap ou Ctrl+Maj+A)', onclick: deselect }, 'Désélectionner'),
 ].filter(Boolean);
 // Supprimer dedans / dehors : sur les outils rouges (sauf le tampon), seulement quand une zone est sélectionnée
 function clearBtns() {
@@ -266,6 +267,7 @@ CMD.push(
 addEventListener('keydown', e => {
   if (typing(e) || document.querySelector('dialog[open], .pop')) return; const L = tools.lasso, stop = () => { e.preventDefault(); e.stopImmediatePropagation(); };
   if (L.pts && e.key === 'Enter') { stop(); L.finish(); } else if (L.pts && e.key === 'Escape') { stop(); L.pts = null; D = null; refresh(); } else if (L.pts && e.key === 'Backspace') { stop(); L.pts.pop(); if (!L.pts.length) L.pts = null; refresh(); }
+  else if (e.key === 'Escape' && !D && doc?.sel && !S.quick && !S.maskEdit && (tools[S.tool]?.pix || tools[S.tool]?.px)) { stop(); deselect(); } // Échap enlève la zone sélectionnée
   else if (e.key === 'Escape' && !D && (S.maskEdit || S.quick)) { stop(); if (S.quick) toggleQuick(); S.maskEdit = null; S.maskAlone = false; refresh(); }
   else if (e.key.toLowerCase() === 'x' && !e.ctrlKey && !e.metaKey && !e.altKey && maskNode()) { stop(); S.brush.reveal = !S.brush.reveal; refresh(); }
 }, true);
