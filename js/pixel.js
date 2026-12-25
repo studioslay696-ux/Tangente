@@ -16,7 +16,13 @@ function editSurface(s, fn) {
   fn(x, c); s.bmp = addBitmap(c);
 }
 // La sélection vue dans les pixels d'une surface
-function selFor(s, c) { const o = newCanvas(c.width, c.height), x = o.getContext('2d'); x.setTransform(...toPx(s, c)); drawSurface(x, doc.sel); return o; }
+// Masque de la sélection aux dimensions d'un calque. Une zone sans contour progressif a un bord net : sinon le pixel
+// de bord, à moitié couvert, recevait à moitié la peinture puis à moitié la gomme, et un liseré restait après.
+function selFor(s, c) {
+  const o = newCanvas(c.width, c.height), x = o.getContext('2d', { willReadFrequently: !doc.sel.soft }); x.setTransform(...toPx(s, c)); drawSurface(x, doc.sel);
+  if (!doc.sel.soft) { x.setTransform(1, 0, 0, 1, 0, 0); const im = x.getImageData(0, 0, c.width, c.height), d = im.data; for (let i = 3; i < d.length; i += 4) d[i] = d[i] >= 128 ? 255 : 0; x.putImageData(im, 0, 0); }
+  return o;
+}
 
 // ---------- Masques ----------
 S.maskEdit = null; S.maskAlone = false; S.quick = false; S.brush.reveal = false;
@@ -46,14 +52,14 @@ const applyMaskCmd = withMask(n => {
   if (n.mask.on !== false) editSurface(n, (x, c) => { x.setTransform(...toPx(n, c)); maskOut(x, n.mask, 1); });
   delete n.mask; S.maskEdit = null; S.maskAlone = false; commit('Appliquer le masque');
 });
-const maskToSel = withMask(n => { const s = { bmp: n.mask.bmp, w: n.mask.w, h: n.mask.h, m: [...n.mask.m] }; S.maskEdit = null; setSelection(Math.abs(s.m[1]) > 1e-6 ? resample(s) : s, true, 'Sélection depuis le masque'); });
+const maskToSel = withMask(n => { const s = { bmp: n.mask.bmp, w: n.mask.w, h: n.mask.h, m: [...n.mask.m], soft: true }; S.maskEdit = null; setSelection(Math.abs(s.m[1]) > 1e-6 ? { ...resample(s), soft: true } : s, true, 'Sélection depuis le masque'); });
 function resample(s) { const b = mapBox({ x: 0, y: 0, w: s.w, h: s.h }, s.m), c = newCanvas(b.w, b.h), o = { bmp: null, w: b.w, h: b.h, m: mTrans(b.x, b.y) }, x = c.getContext('2d'); x.setTransform(...toPx(o, c)); drawSurface(x, s); o.bmp = addBitmap(c); return o; }
 
 // ---------- Cible du pinceau : calque, masque ou masque rapide ----------
 function paintTarget(kind, p) {
   if (S.quick) {
     if ((kind === 'clone' || kind === 'heal')) { toast('Cet outil ne peint pas dans une sélection'); return null; }
-    if (!doc.sel) doc.sel = blankSel(p); return { T: doc.sel, erase: kind === 'eraser', black: true };
+    if (!doc.sel) doc.sel = blankSel(p); doc.sel.soft = true; return { T: doc.sel, erase: kind === 'eraser', black: true }; // peinte au pinceau : bord progressif
   }
   const k = maskNode();
   if (k) {
@@ -125,7 +131,7 @@ function combine(draw, mode, p, label, feather = S.selFeather) {
   if (feather > 0) { const f = newCanvas(c.width, c.height), z = f.getContext('2d'); z.filter = `blur(${feather * M[0]}px)`; z.drawImage(part, 0, 0); part = f; }
   if (doc.sel && mode !== 'new') { x.save(); x.setTransform(...M); drawSurface(x, doc.sel); x.restore(); x.globalCompositeOperation = { add: 'source-over', sub: 'destination-out', int: 'destination-in' }[mode]; }
   else if (mode === 'sub' || mode === 'int') { toast('Commence par créer une sélection'); return; }
-  x.drawImage(part, 0, 0); setSelection(s, false, label);
+  x.drawImage(part, 0, 0); s.soft = feather > 0 || (mode !== 'new' && !!doc.sel?.soft); setSelection(s, false, label);
 }
 const selMode = (e, def = S.selMode) => e.shiftKey && e.altKey ? 'int' : e.shiftKey ? 'add' : e.altKey ? 'sub' : def;
 const deselect = () => { if (doc.sel) { doc.sel = null; S.quick = false; commit('Désélectionner'); } };
@@ -209,14 +215,14 @@ function growSel(r) {
   if (r < 0) invertSurface(s); setSelection(s, false, r > 0 ? 'Étendre la sélection' : 'Contracter la sélection');
 }
 function blurSel(r, hard, label) {
-  if (!hasSel() || !(r > 0)) return; const s = { ...doc.sel }, k = canvasOf(s).width / s.w;
+  if (!hasSel() || !(r > 0)) return; const s = { ...doc.sel, soft: !hard }, k = canvasOf(s).width / s.w;
   editSurface(s, (x, c) => { const o = newCanvas(c.width, c.height); o.getContext('2d').drawImage(c, 0, 0); x.clearRect(0, 0, c.width, c.height); x.filter = `blur(${r * k}px)`; x.drawImage(o, 0, 0); if (hard) { const im = x.getImageData(0, 0, c.width, c.height), d = im.data; for (let i = 3; i < d.length; i += 4) d[i] = clamp((d[i] - 127) * 6 + 127, 0, 255); x.putImageData(im, 0, 0); } });
   setSelection(s, false, label);
 }
 function selFromLayer() {
   const ns = selected().filter(n => n.type !== 'adjust'); if (!ns.length) return toast('Sélectionne un calque');
   const b = unionBox([selArea(), ...ns.map(bounds)]), s = blankSel(), c = newCanvas(canvasOf(s).width / s.w * b.w, canvasOf(s).height / s.h * b.h), o = { w: b.w, h: b.h, m: mTrans(b.x, b.y) };
-  drawDoc(c.getContext('2d'), toPx(o, c), { bg: false, nodes: ns }); o.bmp = addBitmap(c); setSelection(o, false, 'Sélectionner le contenu');
+  drawDoc(c.getContext('2d'), toPx(o, c), { bg: false, nodes: ns }); o.bmp = addBitmap(c); o.soft = true; setSelection(o, false, 'Sélectionner le contenu');
 }
 // Contour vectoriel : suit le bord des pixels puis simplifie en Bézier
 function selToPath() {
