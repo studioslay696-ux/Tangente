@@ -186,7 +186,7 @@ S.mesh = { rows: 3, cols: 3 };
 tools.mesh = {
   name: 'Filet de dégradé', key: 'shift+g', cursor: 'crosshair', help: 'Clique un objet pour y poser un filet. Glisse un nœud pour le déplacer ; Maj+clic ou un cadre en prend plusieurs. Le filet reste en édition jusqu’à Valider.',
   // L'objet en cours d'édition reste le même jusqu'à Valider, quoi qu'on clique à côté
-  target() { const k = S.meshObj && nodeOf(S.meshObj); return k && this.meshOf(k) ? k : selected().find(n => VEC(n) && n.fills); },
+  target() { const k = S.meshObj && S.sel.has(S.meshObj) && nodeOf(S.meshObj); return k && this.meshOf(k) ? k : selected().find(n => VEC(n) && n.fills); },
   enter() { S.meshObj = null; S.meshSel = new Set(); },
   leave() { S.meshObj = null; S.meshSel = new Set(); meshResume.k = [...S.sel].join(); },
   meshOf(n) { return n?.fills?.find(f => f.type === 'mesh' && isOn(f)); },
@@ -221,7 +221,7 @@ tools.mesh = {
     D.orig.forEach(([k, x, y]) => { const q = m.pts[k]; if (q) { q.x = x + dx; q.y = y + dy; } }); D.did = true; refresh({ ui: false });
   },
   up() { const d = D; D = null; if (d?.marquee) { renderUI(); refresh({ ui: false }); } else if (d?.did) commit(d.orig.length > 1 ? 'Déplacer des nœuds du filet' : 'Déplacer un nœud du filet'); },
-  overlay(ctx) { const n = this.target(); if (n) this.draw(ctx, n, true); eachNode(k => { if (k !== n && !k.hidden && meshPending(k)) this.draw(ctx, k, false); }); },
+  overlay(ctx) { const n = this.target(); if (n) this.draw(ctx, n, true); },
   // Grille du filet ; live : l'objet édité (nœuds pris en bleu, cadre de sélection)
   draw(ctx, n, live) {
     const m = this.meshOf(n); if (!m) return; const get = meshVals(m), W = (u, v) => { const e = meshEval(m, u, v, get); return toScr(this.world(n, m, { x: e[0], y: e[1] })); };
