@@ -54,9 +54,12 @@ function vibrantBloc(p, si, apply, draw, choose) {
 // Peinture { type: 'mesh', rows, cols, pts: [{ x, y, c }] } : (rows + 1) × (cols + 1) nœuds, rangée par rangée,
 // positions relatives à la boîte de l'objet (comme les dégradés). Surface de Catmull-Rom : elle passe par chaque nœud,
 // sans poignées à régler ; couleurs interpolées en OKLab, puis rendu par triangles ombrés (Gouraud).
-const MESH_SUB = 8;
+const MESH_SUB = 14;
 const meshAt = (p, i, j) => p.pts[clamp(j, 0, p.rows) * (p.cols + 1) + clamp(i, 0, p.cols)];
-const cr = (a, b, c, d, t) => { const t2 = t * t, t3 = t2 * t; return .5 * (2 * b + (c - a) * t + (2 * a - 5 * b + 4 * c - d) * t2 + (3 * b - a - 3 * c + d) * t3); };
+// Cubique monotone (Fritsch-Carlson) : passe par chaque nœud comme Catmull-Rom, mais ne dépasse jamais entre deux
+// nœuds. Pas de halo de couleur inventée, et la surface ne se replie plus quand des nœuds sont rapprochés.
+const tang = (d0, d1) => { if (d0 * d1 <= 0) return 0; const m = (d0 + d1) / 2, k = 3 * Math.min(Math.abs(d0), Math.abs(d1)); return Math.abs(m) > k ? Math.sign(m) * k : m; };
+const cr = (a, b, c, d, t) => { const m1 = tang(b - a, c - b), m2 = tang(c - b, d - c), t2 = t * t, t3 = t2 * t; return (2 * t3 - 3 * t2 + 1) * b + (t3 - 2 * t2 + t) * m1 + (-2 * t3 + 3 * t2) * c + (t3 - t2) * m2; };
 // Valeurs d'un nœud prolongées au-delà du bord par symétrie, pour que le bord reste une courbe douce
 function meshVals(p) {
   const W = p.cols + 1, H = p.rows + 1, V = p.pts.map(q => [q.x, q.y, ...toOk(col(q.c))]);
@@ -107,8 +110,11 @@ function meshCanvas(p, W, H) {
   out.forEach(([q, f], i) => { const [r, g] = out[(i + 1) % out.length]; if (q !== r) lo.tri(q, r, g); lo.tri(q, g, f); });
   const hi = raster(W, H, 1), tmp = document.createElement('canvas'); tmp.width = W; tmp.height = H;
   for (let b = 0; b < NV; b++) for (let a = 0; a < NU; a++) { const q = G[b * (NU + 1) + a], r = G[b * (NU + 1) + a + 1], s = G[(b + 1) * (NU + 1) + a], t = G[(b + 1) * (NU + 1) + a + 1]; hi.tri(q, r, t); hi.tri(q, t, s); lo.tri(q, r, t); lo.tri(q, t, s); } // le filet aussi en basse résolution : pas de trou transparent qui pâlirait le bord une fois lissé
-  const lc = document.createElement('canvas'); lc.width = lw; lc.height = lh; lc.getContext('2d').putImageData(lo.img, 0, 0); ctx.imageSmoothingQuality = 'high'; ctx.drawImage(lc, 0, 0, W, H);
-  tmp.getContext('2d').putImageData(hi.img, 0, 0); ctx.drawImage(tmp, 0, 0); meshCache.set(key, cv); if (meshCache.size > 40) meshCache.delete(meshCache.keys().next().value); return cv;
+  const lc = document.createElement('canvas'); lc.width = lw; lc.height = lh; lc.getContext('2d').putImageData(lo.img, 0, 0); ctx.imageSmoothingQuality = 'high'; ctx.filter = `blur(${Math.max(1, W / lw * 1.5)}px)`; ctx.drawImage(lc, 0, 0, W, H); ctx.filter = 'none'; // flou : pas de marches sur la bordure, le filet net la recouvre ensuite
+  tmp.getContext('2d').putImageData(hi.img, 0, 0); ctx.drawImage(tmp, 0, 0);
+  // Léger adoucissement final (proportionnel à la taille) : efface les plis et les arêtes de triangles.
+  // L'image nette reste dessous, pour que le bord du canevas ne pâlisse pas.
+  const soft = Math.max(W, H) * .007; if (soft >= .6) { tmp.getContext('2d').drawImage(cv, 0, 0); ctx.filter = `blur(${soft}px)`; ctx.drawImage(tmp, 0, 0); ctx.filter = 'none'; } meshCache.set(key, cv); if (meshCache.size > 40) meshCache.delete(meshCache.keys().next().value); return cv;
 }
 // Taille du rendu : la résolution à l'écran (ou à l'export), par paliers pour profiter du cache
 function meshPaint(ctx, p, n, back = ID) {
