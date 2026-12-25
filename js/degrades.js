@@ -77,13 +77,11 @@ const meshCache = new Map();
 function meshCanvas(p, W, H) {
   const key = JSON.stringify([p.rows, p.cols, p.pts, p.opacity ?? 1, W, H]); let cv = meshCache.get(key);
   if (cv) { meshCache.delete(key); meshCache.set(key, cv); return cv; }
-  cv = document.createElement('canvas'); cv.width = W; cv.height = H; const ctx = cv.getContext('2d'), img = ctx.createImageData(W, H), D = img.data, al = Math.round(255 * (p.opacity ?? 1));
-  // la surface déborde un peu du filet (E sous-pas) : une fois découpée par la forme, aucun jour au bord
-  const E = 3, NU = p.cols * MESH_SUB + 2 * E, NV = p.rows * MESH_SUB + 2 * E, get = meshVals(p), G = [];
-  for (let b = 0; b <= NV; b++) for (let a = 0; a <= NU; a++) {
-    // la position déborde du filet, mais la couleur est prise au bord le plus proche : pas de teinte inventée au-delà
-    const u = (a - E) / MESH_SUB, v = (b - E) / MESH_SUB, e = meshEval(p, u, v, get), k = (u < 0 || v < 0 || u > p.cols || v > p.rows) ? meshEval(p, clamp(u, 0, p.cols), clamp(v, 0, p.rows), get) : e, rgb = hexRgb(fromOk([k[2], k[3], k[4]])); G.push([e[0] * W, e[1] * H, ...rgb]); }
-  const tri = (A, B, C) => {
+  cv = document.createElement('canvas'); cv.width = W; cv.height = H; const ctx = cv.getContext('2d'), al = Math.round(255 * (p.opacity ?? 1));
+  const NU = p.cols * MESH_SUB, NV = p.rows * MESH_SUB, get = meshVals(p), G = [];
+  for (let b = 0; b <= NV; b++) for (let a = 0; a <= NU; a++) { const e = meshEval(p, a / MESH_SUB, b / MESH_SUB, get); G.push([e[0] * W, e[1] * H, ...hexRgb(fromOk([e[2], e[3], e[4]]))]); }
+  // Triangles ombrés (Gouraud) dans une image W × H, coordonnées multipliées par k
+  const raster = (W, H, k) => { const img = new ImageData(W, H), D = img.data; return { img, tri: (A, B, C) => { A = [A[0] * k, A[1] * k, ...A.slice(2)]; B = [B[0] * k, B[1] * k, ...B.slice(2)]; C = [C[0] * k, C[1] * k, ...C.slice(2)];
     const x0 = Math.max(0, Math.floor(Math.min(A[0], B[0], C[0]))), x1 = Math.min(W - 1, Math.ceil(Math.max(A[0], B[0], C[0]))), y0 = Math.max(0, Math.floor(Math.min(A[1], B[1], C[1]))), y1 = Math.min(H - 1, Math.ceil(Math.max(A[1], B[1], C[1])));
     const den = (B[1] - C[1]) * (A[0] - C[0]) + (C[0] - B[0]) * (A[1] - C[1]); if (Math.abs(den) < 1e-9) return;
     for (let y = y0; y <= y1; y++) for (let x = x0; x <= x1; x++) {
@@ -91,9 +89,26 @@ function meshCanvas(p, W, H) {
       if (w1 < -1e-3 || w2 < -1e-3 || w3 < -1e-3) continue; const o = (y * W + x) * 4;
       D[o] = w1 * A[2] + w2 * B[2] + w3 * C[2]; D[o + 1] = w1 * A[3] + w2 * B[3] + w3 * C[3]; D[o + 2] = w1 * A[4] + w2 * B[4] + w3 * C[4]; D[o + 3] = al;
     }
-  };
-  for (let b = 0; b < NV; b++) for (let a = 0; a < NU; a++) { const q = G[b * (NU + 1) + a], r = G[b * (NU + 1) + a + 1], s = G[(b + 1) * (NU + 1) + a], t = G[(b + 1) * (NU + 1) + a + 1]; tri(q, r, t); tri(q, t, s); }
-  ctx.putImageData(img, 0, 0); meshCache.set(key, cv); if (meshCache.size > 40) meshCache.delete(meshCache.keys().next().value); return cv;
+  } }; };
+  // Au-delà du filet, les couleurs du bord continuent jusqu'au bord de la forme, perpendiculairement au bord du filet
+  // (en éventail aux coins) : un nœud rentré vers l'intérieur ne laisse plus voir le remplissage du dessous.
+  const at = (a, b) => G[b * (NU + 1) + a], ring = [];
+  for (let a = 0; a < NU; a++) ring.push(at(a, 0)); for (let b = 0; b < NV; b++) ring.push(at(NU, b));
+  for (let a = NU; a > 0; a--) ring.push(at(a, NV)); for (let b = NV; b > 0; b--) ring.push(at(0, b));
+  const R = ring.filter((q, i) => Math.hypot(q[0] - ring[(i + 1) % ring.length][0], q[1] - ring[(i + 1) % ring.length][1]) > 1e-6), nR = R.length;
+  const area = R.reduce((t, q, i) => { const r = R[(i + 1) % nR]; return t + q[0] * r[1] - r[0] * q[1]; }, 0), sg = area >= 0 ? 1 : -1, far = 4 * Math.max(W, H);
+  const nrm = (q, r) => { const dx = r[0] - q[0], dy = r[1] - q[1], l = Math.hypot(dx, dy) || 1; return [sg * dy / l, -sg * dx / l]; }, out = [];
+  R.forEach((q, i) => {
+    const nb = nrm(R[(i - 1 + nR) % nR], q), na = nrm(q, R[(i + 1) % nR]), ang = Math.acos(clamp(nb[0] * na[0] + nb[1] * na[1], -1, 1)), k = Math.max(1, Math.ceil(ang / .15));
+    for (let j = 0; j <= k; j++) { if (k === 1 && j !== 1) continue; const t = k === 1 ? .5 : j / k, dx = nb[0] * (1 - t) + na[0] * t, dy = nb[1] * (1 - t) + na[1] * t, l = Math.hypot(dx, dy) || 1; out.push([q, [q[0] + dx / l * far, q[1] + dy / l * far, q[2], q[3], q[4]]]); }
+  });
+  // (en basse résolution : la couleur ne varie pas le long d'un rayon, et ces longs triangles coûteraient cher)
+  const lw = Math.max(4, Math.ceil(W / 4)), lh = Math.max(4, Math.ceil(H / 4)), lo = raster(lw, lh, lw / W);
+  out.forEach(([q, f], i) => { const [r, g] = out[(i + 1) % out.length]; if (q !== r) lo.tri(q, r, g); lo.tri(q, g, f); });
+  const hi = raster(W, H, 1), tmp = document.createElement('canvas'); tmp.width = W; tmp.height = H;
+  for (let b = 0; b < NV; b++) for (let a = 0; a < NU; a++) { const q = G[b * (NU + 1) + a], r = G[b * (NU + 1) + a + 1], s = G[(b + 1) * (NU + 1) + a], t = G[(b + 1) * (NU + 1) + a + 1]; hi.tri(q, r, t); hi.tri(q, t, s); lo.tri(q, r, t); lo.tri(q, t, s); } // le filet aussi en basse résolution : pas de trou transparent qui pâlirait le bord une fois lissé
+  const lc = document.createElement('canvas'); lc.width = lw; lc.height = lh; lc.getContext('2d').putImageData(lo.img, 0, 0); ctx.imageSmoothingQuality = 'high'; ctx.drawImage(lc, 0, 0, W, H);
+  tmp.getContext('2d').putImageData(hi.img, 0, 0); ctx.drawImage(tmp, 0, 0); meshCache.set(key, cv); if (meshCache.size > 40) meshCache.delete(meshCache.keys().next().value); return cv;
 }
 // Taille du rendu : la résolution à l'écran (ou à l'export), par paliers pour profiter du cache
 function meshPaint(ctx, p, n, back = ID) {
