@@ -178,7 +178,7 @@ function envSurf(E, u, v) {
   const L = E.L, m = E.mode || 'curve';
   if (m === 'persp' && L.c === 1 && L.r === 1) { const H = homog([{ x: 0, y: 0 }, { x: 1, y: 0 }, { x: 1, y: 1 }, { x: 0, y: 1 }], latCorners(L)); if (H) return hApp(H, { x: u, y: v }); }
   const U = envIdx(L.us, u), V = envIdx(L.vs, v), ci = clamp(Math.floor(U), 0, L.c - 1), cj = clamp(Math.floor(V), 0, L.r - 1);
-  if (m !== 'curve') return latEval(L, { i: ci, j: cj, u: U - ci, v: V - cj }); // à plat : chaque case suit ses quatre nœuds
+  if (m !== 'curve' && !E.smooth) return latEval(L, { i: ci, j: cj, u: U - ci, v: V - cj }); // Angles : chaque case suit ses quatre nœuds, pli net sur les lignes de la grille
   const row = j => crom(envGet(L, ci - 1, j), envGet(L, ci, j), envGet(L, ci + 1, j), envGet(L, ci + 2, j), U - ci);
   return crom(row(cj - 1), row(cj), row(cj + 1), row(cj + 2), V - cj);
 }
@@ -190,7 +190,7 @@ function envStart() {
   const skipped = new Set(), max = Math.max(2, Math.hypot(box.w, box.h) / 60);
   const base = ns.map(n => { const c = clone(n); delete c.warp; distortLeaf(c, [1, 0, 0, 0, 1, 0, 0, 0, 1], max, skipped); return c; });
   if (skipped.size) toast('Le texte, les images et les symboles ne se déforment pas : convertis-les d’abord en tracés');
-  const E = { box, base, mode: S.distort, fn: null, L: null }; E.L = envNodes({ fn: (u, v) => ({ x: box.x + u * box.w, y: box.y + v * box.h }) }, envSpan(S.distGrid.c), envSpan(S.distGrid.r)); return E;
+  const E = { box, base, mode: S.distort, smooth: S.distSmooth, fn: null, L: null }; E.L = envNodes({ fn: (u, v) => ({ x: box.x + u * box.w, y: box.y + v * box.h }) }, envSpan(S.distGrid.c), envSpan(S.distGrid.r)); return E;
 }
 function envApply(E) {
   const { box } = E, F = p => envSurf(E, (p.x - box.x) / box.w, (p.y - box.y) / box.h);
@@ -200,7 +200,7 @@ const envCopy = E => ({ ...E, L: { ...E.L, p: E.L.p.map(q => ({ ...q })), us: [.
 // Point (u, v) de la surface le plus proche d'un clic (recherche sur une grille fine)
 function envFind(E, p) { let best = null, bd = Infinity; for (let j = 0; j <= 40; j++) for (let i = 0; i <= 40; i++) { const q = envSurf(E, i / 40, j / 40), d = dist(q, p); if (d < bd) { bd = d; best = { u: i / 40, v: j / 40, d }; } } return best; }
 
-S.distort = 'free'; S.distGrid = { c: 1, r: 1 };
+S.distort = 'free'; S.distGrid = { c: 1, r: 1 }; S.distSmooth = false; // Lisse : la grille Libre se courbe d'une case à l'autre au lieu de faire des angles
 // Une seule grille par objet, quel que soit le mode : la forme d'origine est gardée, et le mode dit seulement
 // comment la forme suit les nœuds (à plat, en courbe souple, en perspective). Changer de mode garde la grille.
 const DIST_LABEL = { free: 'Déformation libre', curve: 'Enveloppe', persp: 'Perspective' };
@@ -214,12 +214,12 @@ tools.distort = {
       if (!S.sel.size) return null;
       const W = sharedWarp(); let E;
       if (W) { // grille restée sur l'objet : on la reprend telle quelle, avec son mode
-        E = { box: { ...W.box }, base: selected().map(n => n.warp.base), mode: W.mode, preset: W.preset, fn: W.preset && W.mode === 'curve' ? envPreset(W.preset.style, W.preset.bend, W.preset.dir, W.box) : null, L: latCopy(W.L) };
+        E = { box: { ...W.box }, base: selected().map(n => n.warp.base), mode: W.mode, smooth: !!W.smooth, preset: W.preset, fn: W.preset && W.mode === 'curve' ? envPreset(W.preset.style, W.preset.bend, W.preset.dir, W.box) : null, L: latCopy(W.L) };
         if (W.preset) S.env = { ...W.preset }; S.distort = W.mode; S.distGrid = { c: W.L.c, r: W.L.r };
       } else E = envStart();
       if (!E) return null; this.envs.set(k, E);
     }
-    const E = this.envs.get(k); if (E.mode) S.distort = E.mode; // le bouton suit le mode de la grille (aussi après une annulation)
+    const E = this.envs.get(k); if (E.mode) S.distort = E.mode; S.distSmooth = !!E.smooth; // le bouton suit le mode de la grille (aussi après une annulation)
     return E;
   },
   lat() { return this.env()?.L || null; },
@@ -240,6 +240,12 @@ tools.distort = {
     const E = S.sel.size ? this.env() : null; S.distort = v;
     if (E && sharedWarp()) { const N = envCopy(E); N.mode = v; if (v !== 'curve') { N.fn = null; N.preset = null; } this.envSet(N, 'Mode ' + { free: 'libre', curve: 'courbe', persp: 'perspective' }[v]); }
     else if (E) E.mode = v;
+    renderUI(); refresh();
+  },
+  setSmooth(v) {
+    const E = S.sel.size ? this.env() : null; S.distSmooth = v;
+    if (E && sharedWarp()) { const N = envCopy(E); N.smooth = v; this.envSet(N, v ? 'Grille lisse' : 'Grille en angles'); }
+    else if (E) E.smooth = v;
     renderUI(); refresh();
   },
   down(e, p, s) {
@@ -283,7 +289,7 @@ tools.distort = {
     const E = D?.E || (S.sel.size ? this.env() : null); if (!E) return; const L = E.L;
     const s = L.p.map(toScr), at = (i, j) => s[j * (L.c + 1) + i];
     ctx.save(); ctx.strokeStyle = BLEU;
-    if (E.mode === 'curve' || E.fn) { // lignes de la grille, suivies sur la surface
+    if (E.mode === 'curve' || E.fn || E.smooth) { // lignes de la grille, suivies sur la surface
       const curve = (fn, edge) => { ctx.lineWidth = edge ? 1.5 : 1; ctx.globalAlpha = edge ? 1 : .55; ctx.beginPath(); for (let k = 0; k <= 48; k++) { const q = toScr(fn(k / 48)); k ? ctx.lineTo(q.x, q.y) : ctx.moveTo(q.x, q.y); } ctx.stroke(); };
       L.vs.forEach((v, j) => curve(u => envSurf(E, u, v), j === 0 || j === L.r)); L.us.forEach((u, i) => curve(v => envSurf(E, u, v), i === 0 || i === L.c));
     } else {
@@ -310,6 +316,7 @@ tools.distort = {
       refresh();
     }, { min: 1, max: 12, key: 'dg' + k });
     const out = [el('div', { class: 'seg' }, [['free', 'Libre'], ['curve', 'Courbe'], ['persp', 'Perspective']].map(([v, l]) => el('button', { type: 'button', 'aria-pressed': String(S.distort === v), onclick: () => this.setMode(v) }, l)))];
+    if (!cv) out.push(el('div', { class: 'seg', title: 'Angles : pli net sur les lignes de la grille. Lisse : la forme se courbe d’une case à l’autre' }, [[false, 'Angles'], [true, 'Lisse']].map(([v, l]) => el('button', { type: 'button', 'aria-pressed': String(S.distSmooth === v), onclick: () => this.setSmooth(v) }, l))));
     if (cv && S.sel.size) out.push(pick('Style', S.env.style, ENV_STYLES, v => { S.env.style = v; this.preset(); }),
       num('Courbure', S.env.bend, v => { S.env.bend = clamp(Math.round(v), -100, 100); this.preset('env-bend'); }, { min: -100, max: 100, unit: ' %', key: 'envb' }),
       el('div', { class: 'seg' }, [['h', 'Horizontal'], ['v', 'Vertical']].map(([v, l]) => el('button', { type: 'button', 'aria-pressed': String(S.env.dir === v), onclick: () => { S.env.dir = v; this.preset(); } }, l))));
@@ -401,7 +408,7 @@ function sharedWarp() {
 }
 function warpSave(E) {
   const wid = sharedWarp()?.wid || uid();
-  selected().forEach(n => { const base = E.base.find(b => b.id === n.id); if (base) n.warp = { wid, mode: E.mode || S.distort, box: { ...E.box }, L: latCopy(E.L), preset: E.preset || null, base, sig: geoSig(n) }; });
+  selected().forEach(n => { const base = E.base.find(b => b.id === n.id); if (base) n.warp = { wid, mode: E.mode || S.distort, smooth: !!E.smooth, box: { ...E.box }, L: latCopy(E.L), preset: E.preset || null, base, sig: geoSig(n) }; });
 }
 function bakeWarp() {
   const ns = selected().filter(n => n.warp); ns.forEach(n => delete n.warp);
