@@ -292,6 +292,7 @@ function hitNode(n, p, tol, deep) {
   return mctx.isPointInStroke(path, p.x, p.y) ? n : null;
 }
 const mctxIn = (n, p) => mctx.isPointInPath(toPath2D(geom(n)), p.x, p.y, n.rule || 'nonzero');
+const ancestorSel = n => { for (let q = locate(n.id)?.parent; q; q = locate(q.id)?.parent) if (S.sel.has(q.id)) return true; return false; };
 function hitAt(p, { deep = false, list = scopeList() } = {}) {
   const tol = 5 / S.view.z;
   for (let i = list.length - 1; i >= 0; i--) { const h = hitNode(list[i], p, tol, deep); if (h) return h; }
@@ -365,12 +366,12 @@ tools.select = {
       const g = guideAt(s);
       if (g) { D = { mode: 'guide', g }; return; }
       // plusieurs objets sélectionnés : un glisser dans le vide à l'intérieur de leur cadre les déplace ensemble
-      if (S.sel.size > 1 && !e.shiftKey) { const u = unionBox(selected().map(bounds).filter(Boolean)); if (u && inBox(u, p)) { D = { mode: 'move', p0: p, orig: null, moved: false, inside: true }; return; } }
+      if ((S.sel.size > 1 || selected().some(n => n.children)) && !e.shiftKey) { const u = unionBox(selected().map(bounds).filter(Boolean)); if (u && inBox(u, p)) { D = { mode: 'move', p0: p, orig: null, moved: false, inside: true }; return; } }
       if (S.scope && !e.shiftKey) { const b = bounds(nodeOf(S.scope)); if (b && !inBox(b, p)) S.scope = null; }
       D = { mode: 'marquee', p0: p, p, keep: e.shiftKey ? new Set(S.sel) : new Set() }; if (!e.shiftKey) setSel([]); return;
     }
     if (e.shiftKey) { S.sel.has(h.id) ? S.sel.delete(h.id) : S.sel.add(h.id); refresh(); if (!S.sel.has(h.id)) return; }
-    else if (!S.sel.has(h.id)) setSel([h.id]);
+    else if (!S.sel.has(h.id) && !ancestorSel(h)) setSel([h.id]); // dans une boîte ou un groupe sélectionné : on déplace le tout
     D = { mode: 'move', p0: p, orig: null, moved: false };
   },
   move(e, p) {

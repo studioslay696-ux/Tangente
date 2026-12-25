@@ -118,13 +118,15 @@ function average(axis) {
   commit('Aligner les points');
 }
 function removeSel() {
-  if (S.pts.size) {
-    const q = ptsSel().sort((a, b) => b.i - a.i); q.forEach(o => removePoint(o.sub, o.i)); S.pts.clear();
+  const qp = S.pts.size ? ptsSel() : [];
+  if (qp.length) {
+    const q = qp.sort((a, b) => b.i - a.i); q.forEach(o => removePoint(o.sub, o.i)); S.pts.clear();
     new Set(q.map(o => o.node)).forEach(n => { n.subs = n.subs.filter(s => s.pts.length > 1); if (!n.subs.length) { replaceNode(n.id); S.sel.delete(n.id); } });
     pen = null; commit('Supprimer des points'); return;
   }
-  if (clearPixels()) return;
-  const ns = sels(); if (!ns.length) return;
+  // une zone de pixels sélectionnée n'est effacée que depuis un outil rouge : avec la Sélection, Suppr retire le calque
+  if ((tools[S.tool]?.px || tools[S.tool]?.pix || S.quick || !S.sel.size) && clearPixels()) return;
+  const ns = sels(); if (!ns.length) return toast(selected().length ? 'Ce calque est verrouillé' : 'Rien à supprimer');
   ns.forEach(n => locate(n.id) && replaceNode(n.id)); prune(); S.sel.clear(); commit('Supprimer');
 }
 function prune(list = doc.nodes) { for (let i = list.length - 1; i >= 0; i--) if (list[i].children) { prune(list[i].children); if (!list[i].children.length && !list[i].box) { if (S.scope === list[i].id) S.scope = null; list.splice(i, 1); } } }

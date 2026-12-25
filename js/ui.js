@@ -340,7 +340,8 @@ const unfolded = new Set(); let dragId = null;
 const glyphOf = n => n.type === 'shape' ? n.kind : n.type === 'bool' ? n.op : n.type === 'pixel' ? 'newpixel' : n.type === 'group' ? (n.box ? 'box' : n.clip ? 'clip' : 'group') : n.type;
 function renderLayers() {
   const ul = $('#liste'), top = ul.scrollTop, q = norm($('#filtre').value.trim()), out = [];
-  const openTo = id => { for (let p = locate(id)?.parent; p; p = locate(p.id)?.parent) unfolded.add(p.id); }; if (!q) S.sel.forEach(openTo);
+  // on déplie jusqu'à la sélection seulement quand elle change : une boîte repliée par l'utilisateur reste repliée
+  const openTo = id => { for (let p = locate(id)?.parent; p; p = locate(p.id)?.parent) unfolded.add(p.id); }, sk = [...S.sel].join(); if (!q && sk !== renderLayers.sk) { S.sel.forEach(openTo); renderLayers.sk = sk; }
   const row = (n, d) => {
     if (!q || norm(n.name).includes(q)) {
       const sel = S.sel.has(n.id), open = unfolded.has(n.id), li = el('li', { class: [sel && 'choisi', isPixel(n) && 'px', n.hidden && 'cache', n.box && 'boite'].filter(Boolean).join(' '), style: `--n:${q ? 0 : d}`, draggable: 'true' },
