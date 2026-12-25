@@ -91,7 +91,7 @@ function drawOverlay(ctx, W, H) {
   if (['direct', 'pen', 'curve', 'scissors'].includes(S.tool)) sel.forEach(n => drawPoints(ctx, n));
   if (S.tool === 'direct' && !D) drawCornerWidgets(ctx);
   drawJoints(ctx); drawProp(ctx);
-  if (S.tool !== 'mesh') sel.forEach(n => { if (meshPending(n)) tools.mesh.draw(ctx, n, false); }); // filet pas encore validé : sa grille reste visible tant que l'objet est sélectionné
+  if (S.tool !== 'mesh' && S.tool !== 'distort') sel.forEach(n => { if (meshPending(n)) tools.mesh.draw(ctx, n, false); }); // la grille de déformation cache celle du filet ; une seule grille à la fois // filet pas encore validé : sa grille reste visible tant que l'objet est sélectionné
   if (S.scope) { const b = bounds(nodeOf(S.scope)); if (b) { ctx.strokeStyle = BLEU; ctx.setLineDash([2, 4]); const a = toScr(b); ctx.strokeRect(a.x - 6, a.y - 6, b.w * S.view.z + 12, b.h * S.view.z + 12); ctx.setLineDash([]); } }
   ctx.strokeStyle = '#D6249F'; snapLines.forEach(l => line(ctx, toScr(l[0]), toScr(l[1])));
   tools[S.tool].overlay?.(ctx);
@@ -404,6 +404,8 @@ tools.select = {
   up() {
     const d = D; D = null; snapLines = []; hint();
     if (!d) return;
+    // simple clic sur un objet dont le filet n'est pas validé : retour à l'outil Filet (même s'il était déjà sélectionné)
+    if (d.mode === 'move' && !d.moved && !d.inside) { const ns = selected(); if (ns.length === 1 && meshPending(ns[0])) { setTool('mesh'); S.meshObj = ns[0].id; renderUI(); refresh(); return; } }
     if (d.mode === 'move' && d.moved) commit(d.dup ? 'Dupliquer' : 'Déplacer');
     else if (d.mode === 'move' && d.inside) setSel([]); // simple clic dans le vide du cadre : on désélectionne, comme avant
     else if (d.mode === 'guide') { const s = toScr({ x: d.g.v, y: d.g.v }); if ((d.g.axis === 'x' ? s.x : s.y) < RULER) doc.guides = doc.guides.filter(g => g !== d.g); commit('Repère'); }
