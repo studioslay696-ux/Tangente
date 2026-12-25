@@ -364,6 +364,8 @@ tools.select = {
     if (!h) {
       const g = guideAt(s);
       if (g) { D = { mode: 'guide', g }; return; }
+      // plusieurs objets sélectionnés : un glisser dans le vide à l'intérieur de leur cadre les déplace ensemble
+      if (S.sel.size > 1 && !e.shiftKey) { const u = unionBox(selected().map(bounds).filter(Boolean)); if (u && inBox(u, p)) { D = { mode: 'move', p0: p, orig: null, moved: false, inside: true }; return; } }
       if (S.scope && !e.shiftKey) { const b = bounds(nodeOf(S.scope)); if (b && !inBox(b, p)) S.scope = null; }
       D = { mode: 'marquee', p0: p, p, keep: e.shiftKey ? new Set(S.sel) : new Set() }; if (!e.shiftKey) setSel([]); return;
     }
@@ -401,6 +403,7 @@ tools.select = {
     const d = D; D = null; snapLines = []; hint();
     if (!d) return;
     if (d.mode === 'move' && d.moved) commit(d.dup ? 'Dupliquer' : 'Déplacer');
+    else if (d.mode === 'move' && d.inside) setSel([]); // simple clic dans le vide du cadre : on désélectionne, comme avant
     else if (d.mode === 'guide') { const s = toScr({ x: d.g.v, y: d.g.v }); if ((d.g.axis === 'x' ? s.x : s.y) < RULER) doc.guides = doc.guides.filter(g => g !== d.g); commit('Repère'); }
     else if (d.did && d.mode !== 'marquee' && d.mode !== 'move') commit({ scale: 'Redimensionner', rotate: 'Pivoter', radius: 'Arrondir' }[d.mode]);
     else refresh();
