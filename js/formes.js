@@ -59,7 +59,7 @@ const homog = (from, to) => { const s = inv3(sqToQuad(from)); return s && mul3(s
 const hApp = (H, p) => { const w = H[6] * p.x + H[7] * p.y + H[8]; return { x: (H[0] * p.x + H[1] * p.y + H[2]) / w, y: (H[3] * p.x + H[4] * p.y + H[5]) / w }; };
 // Une homographie ne garde pas les courbes de Bézier : on recoupe les longs segments pour que l'image reste fidèle
 function densify(sub, maxLen) {
-  for (let i = 0, guard = 0; i < segCount(sub) && guard < 400; guard++) { if (bezLen(seg(sub, i)) > maxLen) insertPoint(sub, i, .5); else i++; }
+  for (let i = 0, guard = 0; i < segCount(sub) && guard < 400; guard++) { if (bezLen(seg(sub, i)) > maxLen) sub.pts[insertPoint(sub, i, .5)].d = 1; else i++; } // d : point ajouté pour la déformation, retiré à la validation
 }
 function distortLeaf(n, H, maxLen, skipped) {
   if (n.type === 'group') { n.children.forEach(c => distortLeaf(c, H, maxLen, skipped)); return; }
@@ -410,8 +410,57 @@ function warpSave(E) {
   const wid = sharedWarp()?.wid || uid();
   selected().forEach(n => { const base = E.base.find(b => b.id === n.id); if (base) n.warp = { wid, mode: E.mode || S.distort, smooth: !!E.smooth, box: { ...E.box }, L: latCopy(E.L), preset: E.preset || null, base, sig: geoSig(n) }; });
 }
+// ---------- Valider : on retire les points ajoutés pour suivre la grille ----------
+// Entre deux points d'origine, les morceaux sont remplacés par une seule courbe (moindres carrés, bouts et directions
+// des poignées gardés). Si l'écart dépasse la tolérance, on garde le point ajouté du milieu et on recommence de chaque côté.
+function fitCubic(cubs) {
+  const P0 = cubs[0][0], P3 = cubs.at(-1)[3], S = [];
+  cubs.forEach((c, k) => { for (let j = k ? 1 : 0; j <= 8; j++) S.push(bezAt(c, j / 8)); });
+  const L = [0]; for (let i = 1; i < S.length; i++) L.push(L[i - 1] + dist(S[i - 1], S[i])); const tot = L.at(-1) || 1, U = L.map(l => l / tot);
+  const dir = (a, b, c) => { let d = { x: b.x - a.x, y: b.y - a.y }; if (Math.hypot(d.x, d.y) < 1e-9) d = { x: c.x - a.x, y: c.y - a.y }; const l = Math.hypot(d.x, d.y) || 1; return { x: d.x / l, y: d.y / l }; };
+  const t1 = dir(P0, cubs[0][1], cubs[0][2]), t2 = dir(P3, cubs.at(-1)[2], cubs.at(-1)[1]);
+  let c00 = 0, c01 = 0, c11 = 0, x0 = 0, x1 = 0;
+  S.forEach((p, i) => {
+    const u = U[i], b0 = (1 - u) ** 3, b1 = 3 * u * (1 - u) ** 2, b2 = 3 * u * u * (1 - u), b3 = u ** 3, A1 = { x: t1.x * b1, y: t1.y * b1 }, A2 = { x: t2.x * b2, y: t2.y * b2 };
+    const r = { x: p.x - (b0 + b1) * P0.x - (b2 + b3) * P3.x, y: p.y - (b0 + b1) * P0.y - (b2 + b3) * P3.y };
+    c00 += A1.x * A1.x + A1.y * A1.y; c01 += A1.x * A2.x + A1.y * A2.y; c11 += A2.x * A2.x + A2.y * A2.y; x0 += A1.x * r.x + A1.y * r.y; x1 += A2.x * r.x + A2.y * r.y;
+  });
+  const det = c00 * c11 - c01 * c01, ch = dist(P0, P3); let a1 = det ? (x0 * c11 - x1 * c01) / det : 0, a2 = det ? (c00 * x1 - c01 * x0) / det : 0;
+  if (!(a1 > ch * 1e-3) || !(a2 > ch * 1e-3) || a1 > 3 * tot || a2 > 3 * tot) a1 = a2 = tot / 3;
+  const c = [P0, { x: P0.x + t1.x * a1, y: P0.y + t1.y * a1 }, { x: P3.x + t2.x * a2, y: P3.y + t2.y * a2 }, P3];
+  const F = Array.from({ length: 81 }, (_, k) => bezAt(c, k / 80)), err = S.reduce((m, p) => { let d = Infinity; for (let k = 0; k < 80; k++) { const a = F[k], b = F[k + 1], vx = b.x - a.x, vy = b.y - a.y, l2 = vx * vx + vy * vy || 1, t = clamp(((p.x - a.x) * vx + (p.y - a.y) * vy) / l2, 0, 1); d = Math.min(d, Math.hypot(a.x + vx * t - p.x, a.y + vy * t - p.y)); } return Math.max(m, d); }, 0);
+  return { c, err };
+}
+function refitRun(cubs, tol) {
+  if (cubs.length === 1) return [{ c: cubs[0] }];
+  const f = fitCubic(cubs); if (f.err <= tol) return [{ c: f.c }];
+  const h = cubs.length >> 1; return [...refitRun(cubs.slice(0, h), tol), ...refitRun(cubs.slice(h), tol)];
+}
+function unwarpSub(s, tol) {
+  const n = s.pts.length, real = s.pts.map((p, i) => p.d ? -1 : i).filter(i => i >= 0);
+  if (real.length === n || !real.length) { s.pts.forEach(p => delete p.d); return; }
+  const runs = [];
+  for (let k = 0; k < real.length; k++) { const a = real[k], b = k + 1 < real.length ? real[k + 1] : (s.closed ? real[0] + n : null); if (b === null) break; runs.push([a, b]); }
+  if (!s.closed && real.at(-1) !== n - 1) { s.pts.forEach(p => delete p.d); return; } // ouvert finissant sur un point ajouté : on garde tout
+  const pt = i => s.pts[i % n];
+  // Reconstruction : on parcourt les courbes ajustées, en posant un point à chaque jonction
+  const pts = []; const first = { ...pt(real[0]) }; delete first.d; pts.push(first);
+  for (const [a, b] of runs) {
+    const cubs = []; for (let i = a; i < b; i++) cubs.push(seg(s, i % n));
+    const fits = refitRun(cubs, tol);
+    fits.forEach((f, k) => {
+      const prev = pts.at(-1), c = f.c; prev.ox = c[1].x - prev.x; prev.oy = c[1].y - prev.y;
+      const last = k === fits.length - 1, src = last ? pt(b) : null;
+      const q = last ? { ...src } : { x: c[3].x, y: c[3].y, k: 'a', ix: 0, iy: 0, ox: 0, oy: 0 }; delete q.d;
+      q.ix = c[2].x - q.x; q.iy = c[2].y - q.y; if (!last) { q.ox = 0; q.oy = 0; }
+      if (last && s.closed && b % n === real[0]) { pts[0].ix = q.ix; pts[0].iy = q.iy; } else pts.push(q);
+    });
+  }
+  s.pts = pts;
+}
+function unwarpNode(n, tol) { if (n.children) n.children.forEach(c => unwarpNode(c, tol)); else if (n.type === 'path') n.subs.forEach(s => unwarpSub(s, tol)); }
 function bakeWarp() {
-  const ns = selected().filter(n => n.warp); ns.forEach(n => delete n.warp);
+  const ns = selected().filter(n => n.warp); ns.forEach(n => { delete n.warp; const b = bounds(n); unwarpNode(n, Math.max(.08, Math.max(b.w, b.h) / 2500)); });
   if (ns.length) commit('Valider la déformation'); setTool('select');
 }
 
