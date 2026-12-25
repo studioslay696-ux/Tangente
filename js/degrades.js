@@ -328,7 +328,7 @@ function meshResume() {
     const ns = selected(); if (ns.length !== 1 || ns[0].locked) return; let n = ns[0];
     // un groupe (ou une boîte) qui ne contient qu'un filet en attente : on va droit à cet objet
     if (!meshPending(n) && n.children) { const c = []; eachNode(k => { if (meshPending(k) && !k.locked && !k.hidden) c.push(k); }, n.children); if (c.length !== 1) return; n = c[0]; setSel([n.id]); meshResume.k = n.id; }
-    if (meshPending(n)) { S.meshObj = null; setTool('mesh'); S.meshObj = n.id; toast('Filet pas encore validé : retouche-le, puis Valider'); }
+    if (meshPending(n)) { S.meshObj = null; setTool('mesh'); S.meshObj = n.id; }
   });
 }
 meshResume.k = '';
