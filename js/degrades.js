@@ -183,7 +183,7 @@ tools.mesh = {
   target() { const k = S.meshObj && nodeOf(S.meshObj); return k && this.meshOf(k) ? k : selected().find(n => VEC(n) && n.fills); },
   enter() { S.meshObj = null; S.meshSel = new Set(); },
   leave() { S.meshObj = null; S.meshSel = new Set(); meshResume.k = [...S.sel].join(); },
-  meshOf(n) { return n?.fills.find(f => f.type === 'mesh' && isOn(f)); },
+  meshOf(n) { return n?.fills?.find(f => f.type === 'mesh' && isOn(f)); },
   world(n, p, q) { const { box, M } = gradPts(p, n); return app(M, { x: box.x + q.x * box.w, y: box.y + q.y * box.h }); },
   hitPt(n, s) { const m = this.meshOf(n); if (!m) return -1; let b = -1, bd = matchMedia('(pointer: coarse)').matches ? 16 : 9; m.pts.forEach((q, i) => { const d = dist(toScr(this.world(n, m, q)), s); if (d < bd) { bd = d; b = i; } }); return b; },
   hover(p, s) { return this.hitPt(this.target(), s) >= 0 ? 'move' : 'crosshair'; },
@@ -215,7 +215,7 @@ tools.mesh = {
     D.orig.forEach(([k, x, y]) => { const q = m.pts[k]; if (q) { q.x = x + dx; q.y = y + dy; } }); D.did = true; refresh({ ui: false });
   },
   up() { const d = D; D = null; if (d?.marquee) { renderUI(); refresh({ ui: false }); } else if (d?.did) commit(d.orig.length > 1 ? 'Déplacer des nœuds du filet' : 'Déplacer un nœud du filet'); },
-  overlay(ctx) { const n = this.target(); if (n) this.draw(ctx, n, true); eachNode(k => { if (k !== n && !k.hidden && this.meshOf(k)?.edit) this.draw(ctx, k, false); }); },
+  overlay(ctx) { const n = this.target(); if (n) this.draw(ctx, n, true); eachNode(k => { if (k !== n && !k.hidden && meshPending(k)) this.draw(ctx, k, false); }); },
   // Grille du filet ; live : l'objet édité (nœuds pris en bleu, cadre de sélection)
   draw(ctx, n, live) {
     const m = this.meshOf(n); if (!m) return; const get = meshVals(m), W = (u, v) => { const e = meshEval(m, u, v, get); return toScr(this.world(n, m, { x: e[0], y: e[1] })); };
@@ -241,7 +241,7 @@ tools.mesh = {
     } }, 'Filet auto');
   },
   // Valider : le filet est déjà enregistré dans le remplissage ; on quitte l'édition et on garde la forme sélectionnée
-  validate() { closePops(); const t = this.target(); if (t) delete this.meshOf(t)?.edit; S.meshObj = null; S.meshSel = new Set(); if (t) setSel([t.id]); setTool('select'); toast('Filet validé. Pour le retoucher : outil Filet (O)'); },
+  validate() { closePops(); const t = this.target(); if (t && this.meshOf(t)) this.meshOf(t).edit = false; S.meshObj = null; S.meshSel = new Set(); if (t) setSel([t.id]); setTool('select'); toast('Filet validé. Pour le retoucher : outil Filet (O)'); },
   opts() {
     const n = this.target(), m = this.meshOf(n), re = () => renderUI(), o = [];
     const rc = (k, l) => num(l, m ? m[k] : S.mesh[k], v => { v = Math.round(v); S.mesh[k] = v; const t = this.target(), q = this.meshOf(t); if (q) { remesh(q, k === 'rows' ? v : q.rows, k === 'cols' ? v : q.cols); S.meshSel = new Set(); commit('Filet : ' + l.toLowerCase(), 'mesh' + k); } else re(); }, { min: 1, max: 12, key: 'mesh' + k });
@@ -319,10 +319,15 @@ CMD.push(C('blend', 'Mélanger deux objets…', () => { if (sels().filter(VEC).l
 function meshResume() {
   setTimeout(() => {
     if (D || S.tool !== 'select' || !doc) return; const k = [...S.sel].join(); if (k === meshResume.k) return; meshResume.k = k;
-    const ns = selected(); if (ns.length === 1 && tools.mesh.meshOf(ns[0])?.edit && !ns[0].locked) { setTool('mesh'); toast('Filet pas encore validé : retouche-le, puis Valider'); }
+    const ns = selected(); if (ns.length !== 1 || ns[0].locked) return; let n = ns[0];
+    // un groupe (ou une boîte) qui ne contient qu'un filet en attente : on va droit à cet objet
+    if (!meshPending(n) && n.children) { const c = []; eachNode(k => { if (meshPending(k) && !k.locked && !k.hidden) c.push(k); }, n.children); if (c.length !== 1) return; n = c[0]; setSel([n.id]); meshResume.k = n.id; }
+    if (meshPending(n)) { S.meshObj = null; setTool('mesh'); S.meshObj = n.id; toast('Filet pas encore validé : retouche-le, puis Valider'); }
   });
 }
 meshResume.k = '';
+// Filet en attente : tant qu'il n'a pas été validé (les filets faits avant cette marque comptent comme en attente)
+const meshPending = n => { const m = n && !n.hidden && tools.mesh.meshOf(n); return !!m && m.edit !== false; };
 // Entrée valide le filet en cours d'édition
 addEventListener('keydown', e => {
   if (S.tool !== 'mesh' || e.key !== 'Enter' || typing(e) || document.querySelector('dialog[open], .pop')) return;

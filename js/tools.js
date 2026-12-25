@@ -91,7 +91,7 @@ function drawOverlay(ctx, W, H) {
   if (['direct', 'pen', 'curve', 'scissors'].includes(S.tool)) sel.forEach(n => drawPoints(ctx, n));
   if (S.tool === 'direct' && !D) drawCornerWidgets(ctx);
   drawJoints(ctx); drawProp(ctx);
-  if (S.tool !== 'mesh') eachNode(n => { if (!n.hidden && tools.mesh.meshOf(n)?.edit) tools.mesh.draw(ctx, n, false); }); // filet pas encore validé : sa grille reste visible
+  if (S.tool !== 'mesh') eachNode(n => { if (meshPending(n)) tools.mesh.draw(ctx, n, false); }); // filet pas encore validé : sa grille reste visible
   if (S.scope) { const b = bounds(nodeOf(S.scope)); if (b) { ctx.strokeStyle = BLEU; ctx.setLineDash([2, 4]); const a = toScr(b); ctx.strokeRect(a.x - 6, a.y - 6, b.w * S.view.z + 12, b.h * S.view.z + 12); ctx.setLineDash([]); } }
   ctx.strokeStyle = '#D6249F'; snapLines.forEach(l => line(ctx, toScr(l[0]), toScr(l[1])));
   tools[S.tool].overlay?.(ctx);
