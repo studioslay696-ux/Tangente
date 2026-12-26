@@ -126,6 +126,7 @@ function frame(sel = selected()) {
   const b = unionBox(sel.map(bounds));
   return b && { M: ID, b, sel };
 }
+const isSimpleLine = n => { if (!VEC(n) || n.children) return false; const g = geom(n); return g.length === 1 && !g[0].closed && g[0].pts.length === 2; };
 const HANDLES = [[0, 0], [.5, 0], [1, 0], [1, .5], [1, 1], [.5, 1], [0, 1], [0, .5]];
 const hPos = (f, [u, v]) => app(f.M, { x: f.b.x + f.b.w * u, y: f.b.y + f.b.h * v });
 function drawFrame(ctx) {
@@ -350,7 +351,7 @@ function addNode(n) { scopeList().push(n); return n; }
 // Sélection : déplacer, redimensionner, pivoter
 tools.select = {
   name: 'Sélection', key: 'v', cursor: 'default', help: 'Double-clic pour entrer dans un groupe. Alt + glisser duplique. Ctrl ou Maj sur une poignée : proportions gardées.',
-  hover(p, s) { const h = hitFrame(s); return h ? frameCursor(h) : guideAt(s) && !hitAt(p) ? (guideAt(s).axis === 'x' ? 'col-resize' : 'row-resize') : 'default'; },
+  hover(p, s) { const h = hitFrame(s); return h?.kind === 'scale' && h.i % 2 === 1 && h.f.sel.length === 1 && isSimpleLine(h.f.sel[0]) ? 'move' : h ? frameCursor(h) : guideAt(s) && !hitAt(p) ? (guideAt(s).axis === 'x' ? 'col-resize' : 'row-resize') : 'default'; },
   down(e, p, s) {
     if (e.dbl) {
       const h = hitAt(p);
@@ -361,6 +362,8 @@ tools.select = {
       if (!h && S.scope) { S.scope = locate(S.scope)?.parent?.id || null; setSel([]); return; }
     }
     const fh = hitFrame(s);
+    // ligne simple (deux points) : les carrés du milieu des bords la déplacent entière au lieu de l'étirer sur un axe
+    if (fh?.kind === 'scale' && fh.i % 2 === 1 && fh.f.sel.length === 1 && isSimpleLine(fh.f.sel[0])) { D = { mode: 'move', p0: p, orig: null, moved: false, handle: true }; return; }
     if (fh) { D = { mode: fh.kind, ...fh, orig: fh.f.sel.map(clone), p0: p }; snapT = snapTargets(S.sel); return; }
     const h = hitAt(p);
     if (!h) {
@@ -405,7 +408,7 @@ tools.select = {
     const d = D; D = null; snapLines = []; hint();
     if (!d) return;
     // simple clic sur un objet dont le filet n'est pas validé : retour à l'outil Filet (même s'il était déjà sélectionné)
-    if (d.mode === 'move' && !d.moved && !d.inside) { const ns = selected(); if (ns.length === 1 && meshPending(ns[0])) { setTool('mesh'); S.meshObj = ns[0].id; renderUI(); refresh(); return; } }
+    if (d.mode === 'move' && !d.moved && !d.inside && !d.handle) { const ns = selected(); if (ns.length === 1 && meshPending(ns[0])) { setTool('mesh'); S.meshObj = ns[0].id; renderUI(); refresh(); return; } }
     if (d.mode === 'move' && d.moved) commit(d.dup ? 'Dupliquer' : 'Déplacer');
     else if (d.mode === 'move' && d.inside) setSel([]); // simple clic dans le vide du cadre : on désélectionne, comme avant
     else if (d.mode === 'guide') { const s = toScr({ x: d.g.v, y: d.g.v }); if ((d.g.axis === 'x' ? s.x : s.y) < RULER) doc.guides = doc.guides.filter(g => g !== d.g); commit('Repère'); }
