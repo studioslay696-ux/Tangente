@@ -129,8 +129,11 @@ function subdivide(again = false) {
   const groups = new Map(); q.forEach(o => { const k = o.node.id + '|' + o.si; if (!groups.has(k)) groups.set(k, { o, set: new Set() }); groups.get(k).set.add(o.i); });
   const work = []; // [sub, segments]
   groups.forEach(({ o, set }) => { const s = o.sub, n = s.pts.length, segs = []; for (let i = 0; i < segCount(s); i++) if (set.has(i) && set.has((i + 1) % n)) segs.push(i); work.push({ o, s, set, segs }); });
-  if (!work.some(w => w.segs.length)) work.forEach(w => { const n = w.s.pts.length; w.set.forEach(i => { [i, w.s.closed ? (i - 1 + n) % n : i - 1].forEach(j => { if (j >= 0 && j < segCount(w.s) && !w.segs.includes(j)) w.segs.push(j); }); }); });
-  if (!work.some(w => w.segs.length)) return toast('Pas de segment à couper ici');
+  // aucun segment entre deux points choisis : un coin (deux voisins) se biseaute, un bout de ligne coupe son segment
+  let bevel = false;
+  if (!work.some(w => w.segs.length)) work.forEach(w => { const s = w.s, n = s.pts.length; w.bev = []; w.set.forEach(i => { if (n > 2 && (s.closed || (i > 0 && i < n - 1))) { w.bev.push(i); bevel = true; } else [i, s.closed ? (i - 1 + n) % n : i - 1].forEach(j => { if (j >= 0 && j < segCount(s) && !w.segs.includes(j)) w.segs.push(j); }); }); });
+  if (bevel) work.forEach(w => w.bev?.forEach(i => { w.s.pts[i]._v = 1; }));
+  if (!bevel && !work.some(w => w.segs.length)) return toast('Pas de segment à couper ici');
   const before = [...new Set(work.map(w => w.o.node))].map(n => [n.id, clone(n.subs)]), start = [...S.pts];
   const cuts = clamp(Math.round(S.subCuts), 1, 64), sm = clamp(S.subSmooth, 0, 100) / 100;
   work.forEach(({ s, set, segs }) => {
@@ -146,11 +149,29 @@ function subdivide(again = false) {
       for (let j = 1; j <= cuts; j++) { const r = seg(s, idx); idx = insertPoint(s, idx, bezTimeAt(r, bezLen(r) / (cuts + 2 - j))); s.pts[idx]._new = 1; made.push(s.pts[idx]); }
       if (line && sm > 0) made.forEach((p, j) => { const h = herm((j + 1) / (cuts + 1)); p.x += (h.x - p.x) * sm; p.y += (h.y - p.y) * sm; p.k = 'u'; });
     });
+    for (let V; (V = s.pts.find(p => p._v));) bevelPoint(s, V, cuts, sm, S.subSize ?? 20);
     autoSmooth(s);
   });
   S.pts = new Set(); work.forEach(({ o, s }) => s.pts.forEach((p, i) => { if (p._on || p._new) S.pts.add(pid(o.node, o.si, i)); delete p._on; delete p._new; }));
-  if (again) { subdivLast.out = ptsKey(); hist.nodes[hist.cur].doc = clone(doc); hist.nodes[hist.cur].thumb = null; hist.nodes[hist.cur].label = cuts > 1 ? `Subdiviser (${cuts} coupes)` : 'Subdiviser'; saveSoon(); refresh(); return; }
-  commit(cuts > 1 ? `Subdiviser (${cuts} coupes)` : 'Subdiviser'); subdivLast = { h: hist.cur, before, pts: start, out: ptsKey() };
+  const lab = bevel ? 'Biseauter le coin' : cuts > 1 ? `Subdiviser (${cuts} coupes)` : 'Subdiviser';
+  if (again) { subdivLast.out = ptsKey(); hist.nodes[hist.cur].doc = clone(doc); hist.nodes[hist.cur].thumb = null; hist.nodes[hist.cur].label = lab; saveSoon(); refresh(); return; }
+  commit(lab); subdivLast = { h: hist.cur, before, pts: start, out: ptsKey() };
+}
+// Biseau de sommet : le coin V laisse place à cuts segments, de Ps (à « taille » px avant) à Pe (après) ;
+// lissage 0 = coupe droite, 100 = arrondi qui suit le coin. Les segments voisins gardent leur courbe.
+function bevelPoint(s, V, cuts, sm, size) {
+  delete V._v; let i = s.pts.indexOf(V), n = s.pts.length;
+  const cB = seg(s, i), lB = bezLen(cB), cA = seg(s, (i - 1 + n) % n), lA = bezLen(cA), w = Math.max(.01, Math.min(size, lA * .499, lB * .499));
+  if (lA < .02 || lB < .02) return;
+  insertPoint(s, i, bezTimeAt(cB, w)); i = s.pts.indexOf(V); n = s.pts.length;
+  insertPoint(s, (i - 1 + n) % n, bezTimeAt(cA, lA - w)); i = s.pts.indexOf(V); n = s.pts.length;
+  const ps = s.pts[(i - 1 + n) % n], pe = s.pts[(i + 1) % n], mids = [];
+  for (let j = 1; j < cuts; j++) {
+    const t = j / cuts, u = 1 - t, l = mid(ps, pe, t), q = { x: u * u * ps.x + 2 * u * t * V.x + t * t * pe.x, y: u * u * ps.y + 2 * u * t * V.y + t * t * pe.y };
+    mids.push(P(l.x + (q.x - l.x) * sm, l.y + (q.y - l.y) * sm));
+  }
+  ps.ox = ps.oy = pe.ix = pe.iy = 0; ps.k = pe.k = 'c'; [ps, pe, ...mids].forEach(p => { p._new = 1; });
+  s.pts.splice(s.pts.indexOf(V), 1, ...mids);
 }
 function removeSel() {
   const qp = S.pts.size ? ptsSel() : [];
