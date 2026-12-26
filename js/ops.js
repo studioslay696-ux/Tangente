@@ -300,7 +300,7 @@ const CMD = [
 ];
 const cmd = id => CMD.find(c => c.id === id);
 const MENUS = {
-  Fichier: ['new', 'open', 'prev', 'save', 'compact', '-', 'capture', 'material', '-', 'export', 'print', 'verify'],
+  Fichier: ['new', 'open', 'prev', 'save', 'compact', '-', 'capture', 'material', '-', 'export', 'toboard', 'print', 'verify'],
   Édition: ['undo', 'redo', '-', 'cut', 'copy', 'paste', 'pastein', 'dup', 'del', '-', 'all', 'samefill', 'samestroke'],
   Objet: ['group', 'ungroup', 'clip', '-', 'symbol', 'symedit', 'symdetach', 'pattern', 'editdone', '-', 'brushart', 'brushpat', 'brushsca', '-', 'blend', 'contrast', '-', 'front', 'fwd', 'bwd', 'back', '-', 'rotr', 'rotl', 'fliph', 'flipv', '-', 'radial', 'mirror', 'grid', '-', 'textpath', 'outtext', 'outkeep', 'raster'],
   Tracé: ['union', 'subtract', 'intersect', 'exclude', '-', 'flatten', 'outline', 'offset', '-', 'simplify', 'join', 'unjoin', 'reverse', '-', 'lpeapply'],
