@@ -22,18 +22,41 @@ ICO.m_symbol = ICO.symbol;
 const modIco = k => icon(ICO['m_' + k] ? 'm_' + k : 'path');
 const aspOn = n => n.asp || n.aspKeep || n.opacity !== 1 || (n.blend || 'normal') !== 'normal';
 
+// Menu en cascade : les familles restent fermées ; survoler une famille ouvre ses modificateurs à côté, la quitter les referme
 function modMenu(n, one, anchor) {
   closePops();
   const vec = one && VEC(n), path = one && n.type === 'path', fx = n.type !== 'adjust';
   const item = (label, fn, off, ic) => el('button', { type: 'button', role: 'menuitem', disabled: !!off, onclick: () => { closePops(); fn(); } }, modIco(ic), el('span', {}, label));
-  const head = t => el('p', { class: 'menu-titre' }, t);
+  const fams = [
+    ['Objet', 'symbol', () => [item('Nouveau symbole', createSymbol, n.type === 'symbol', 'symbol'), ...(doc.symbols || []).filter(d => usable('symbol', d)).map(d => item(`Placer « ${d.name} »`, () => placeSymbol(d.id), false, 'symbol'))]],
+    vec && ['Tracé', 'zigzag', () => Object.entries(LPE).map(([k, d]) => item(d.name, () => edit('Ajouter : ' + d.name, q => { q.lpe = [...(q.lpe || []), { type: k, on: true, ...clone(d.d) }]; }, q => q.id === n.id), false, k))],
+    path && ['Forme', 'cons', () => [item('Contraintes', () => edit('Ajouter : Contraintes', q => { q.consMod = true; }, q => q.id === n.id), n.cons?.length || n.consMod, 'cons')]],
+    ['Aspect', 'asp', () => [item('Opacité et fusion', () => edit('Ajouter : Aspect', q => { q.asp = true; }), aspOn(n), 'asp')]],
+    fx && ['Effets', 'shadow', () => [item('Ombre portée', () => edit('Ajouter : Ombre portée', q => q.fx.push({ type: 'shadow', dx: 0, dy: 12, blur: 24, color: '#14202B', opacity: .35 })), false, 'shadow'), item('Flou', () => edit('Ajouter : Flou', q => q.fx.push({ type: 'blur', blur: 6 })), false, 'blur')]],
+  ].filter(Boolean);
+  let sub = null, cur = null, timer = 0;
+  const shut = () => { clearTimeout(timer); sub?.remove(); sub = null; cur?.setAttribute('aria-expanded', 'false'); cur = null; };
+  const later = () => { clearTimeout(timer); timer = setTimeout(shut, 220); }; // le temps de passer de la famille à son menu
+  const open = (btn, make, focus) => {
+    clearTimeout(timer); if (cur === btn) { if (focus) sub.querySelector('button:not([disabled])')?.focus(); return; } shut();
+    cur = btn; btn.setAttribute('aria-expanded', 'true');
+    sub = el('div', { class: 'pop menu-effets menu-modifs sous-menu', role: 'menu', 'aria-label': btn.textContent }, make());
+    sub.addEventListener('mouseenter', () => clearTimeout(timer)); sub.addEventListener('mouseleave', later);
+    sub.addEventListener('keydown', e => { if (e.key === 'ArrowLeft' || e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); const b = cur; shut(); b?.focus(); } });
+    document.body.append(sub);
+    const r = btn.getBoundingClientRect(), w = sub.offsetWidth, h = sub.offsetHeight, right = r.right + 2 + w <= innerWidth - 4;
+    sub.style.position = 'fixed'; sub.style.left = (right ? r.right + 2 : Math.max(4, r.left - 2 - w)) + 'px'; sub.style.top = Math.max(4, Math.min(r.top - 4, innerHeight - h - 4)) + 'px';
+    if (focus) sub.querySelector('button:not([disabled])')?.focus();
+  };
   const box = el('div', { class: 'pop menu-effets menu-modifs', role: 'menu', 'aria-label': 'Ajouter un modificateur' },
-    [head('Objet'), item('Nouveau symbole', createSymbol, n.type === 'symbol', 'symbol'), (doc.symbols || []).filter(d => usable('symbol', d)).map(d => item(`Placer « ${d.name} »`, () => placeSymbol(d.id), false, 'symbol'))],
-    vec && [head('Tracé'), Object.entries(LPE).map(([k, d]) => item(d.name, () => edit('Ajouter : ' + d.name, q => { q.lpe = [...(q.lpe || []), { type: k, on: true, ...clone(d.d) }]; }, q => q.id === n.id), false, k))],
-    path && [head('Forme'), item('Contraintes', () => edit('Ajouter : Contraintes', q => { q.consMod = true; }, q => q.id === n.id), n.cons?.length || n.consMod, 'cons')],
-    [head('Aspect'), item('Opacité et fusion', () => edit('Ajouter : Aspect', q => { q.asp = true; }), aspOn(n), 'asp')],
-    fx && [head('Effets'), item('Ombre portée', () => edit('Ajouter : Ombre portée', q => q.fx.push({ type: 'shadow', dx: 0, dy: 12, blur: 24, color: '#14202B', opacity: .35 })), false, 'shadow'), item('Flou', () => edit('Ajouter : Flou', q => q.fx.push({ type: 'blur', blur: 6 })), false, 'blur')]);
-  document.body.append(box); placePop(box, anchor.getBoundingClientRect()); box.querySelector('button:not([disabled])')?.focus();
+    fams.map(([t, ic, make]) => {
+      const b = el('button', { type: 'button', role: 'menuitem', class: 'famille', 'aria-haspopup': 'menu', 'aria-expanded': 'false', onclick: () => open(b, make, true) }, modIco(ic), el('span', {}, t), icon('chev'));
+      b.addEventListener('mouseenter', () => open(b, make, false)); b.addEventListener('mouseleave', later);
+      b.addEventListener('keydown', e => { if (e.key === 'ArrowRight' || e.key === 'Enter' || e.key === ' ') { e.preventDefault(); open(b, make, true); } });
+      return b;
+    }));
+  box.addEventListener('keydown', e => { if (e.key !== 'ArrowDown' && e.key !== 'ArrowUp') return; e.preventDefault(); const l = [...box.querySelectorAll('.famille')], i = l.indexOf(document.activeElement); l[(i + (e.key === 'ArrowDown' ? 1 : l.length - 1)) % l.length]?.focus(); });
+  document.body.append(box); placePop(box, anchor.getBoundingClientRect()); box.querySelector('button')?.focus();
 }
 
 // Une carte : en-tête (plier, nom, actions) puis réglages
@@ -97,7 +120,7 @@ function modPanel(n, one) {
   });
   const add = ev => modMenu(n, one, ev.currentTarget);
   // un menu déroulant ; seules les cartes des modificateurs choisis s'affichent dessous
-  return bloc('Modificateurs', null, el('button', { type: 'button', class: 'btn deroulant', 'aria-haspopup': 'menu', onclick: add }, el('span', {}, 'Ajouter un modificateur'), icon('down')), cards.length && el('div', { class: 'pile-modifs' }, cards));
+  return bloc('Modificateurs', null, el('button', { type: 'button', class: 'btn deroulant', 'aria-haspopup': 'menu', onclick: add }, el('span', {}, 'Ajouter un modificateur'), icon('down')), cards.length ? el('div', { class: 'pile-modifs' }, cards) : null);
 }
 
 // Valider un effet de tracé : il s'applique sur le tracé d'origine (comme s'il était le premier de la pile)
