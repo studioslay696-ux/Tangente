@@ -458,9 +458,9 @@ tools.direct = {
     if (k?.t === 'handle') { D = { mode: 'handle', h: k.h }; return; }
     if (k?.t === 'pt') {
       const id = pid(k.n, k.si, k.i), sub = k.n.subs[k.si];
-      if (e.dbl) { setKind(sub, k.i, sub.pts[k.i].k === 'c' ? 's' : 'c'); S.pts = new Set([id]); commit('Convertir le point'); return; }
       if (e.shiftKey) S.pts.has(id) ? S.pts.delete(id) : S.pts.add(id); else if (!S.pts.has(id)) S.pts = new Set([id]);
-      D = { mode: 'pts', p0: p, orig: [...S.pts].map(q => { const o = ptOf(q); return { id: q, x: o.p.x, y: o.p.y }; }), ref: { x: sub.pts[k.i].x, y: sub.pts[k.i].y } }; propStart(D);
+      // un double-clic ne convertit le point qu'au relâchement sans bouger : cliquer puis glisser vite déplace tous les points choisis
+      D = { mode: 'pts', dbl: e.dbl && !e.shiftKey ? id : null, p0: p, orig: [...S.pts].map(q => { const o = ptOf(q); return { id: q, x: o.p.x, y: o.p.y }; }), ref: { x: sub.pts[k.i].x, y: sub.pts[k.i].y } }; propStart(D);
       snapT = snapTargets(S.sel); editable().forEach(n => n.subs.forEach((q, a) => q.pts.forEach((r, b) => { if (!S.pts.has(pid(n, a, b))) { const z = { x: r.x, y: r.y, w: 0, h: 0 }; snapT.xs.push({ v: r.x, b: z }); snapT.ys.push({ v: r.y, b: z }); } })));
       refresh(); return;
     }
@@ -502,6 +502,7 @@ tools.direct = {
   up() {
     const d = D; D = null; snapLines = []; hint(); if (!d) return;
     if (d.mode === 'marquee') { if (!d.did) setSel([]); refresh(); return; }
+    if (d.mode === 'pts' && d.dbl && (!d.did || dist(d.last[1], d.p0) * S.view.z < 3)) { d.orig.forEach(q => { const r = ptOf(q.id); if (r) { r.p.x = q.x; r.p.y = q.y; } }); const o = ptOf(d.dbl); if (o) { setKind(o.sub, o.i, o.p.k === 'c' ? 's' : 'c'); S.pts = new Set([d.dbl]); commit('Convertir le point'); } return; }
     if (d.did) commit({ handle: 'Régler une poignée', pts: 'Déplacer des points', bend: 'Courber un segment', corner: 'Arrondir un coin' }[d.mode]);
   },
   overlay: ctx => tools.select.overlay(ctx),
