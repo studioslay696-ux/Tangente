@@ -113,6 +113,11 @@ function exitEdit() {
   if (!doc.edit) return; endEdit?.(); if (pen) endPen(); const k = doc.edit.kind, d = putBack(); setTool('select'); commit(k === 'symbol' ? 'Terminer le symbole' : 'Terminer le motif');
   if (viewBack) { S.view = viewBack; viewBack = null; refresh(); } else fitAll(); return d;
 }
+// Supprimer le maître ouvert : on revient d'abord à la page normale (sinon elle resterait la tuile d'un motif disparu)
+function leaveEditOf(id) {
+  if (doc.edit?.id !== id) return; endEdit?.(); if (pen) endPen(); putBack(); setTool('select');
+  if (viewBack) { S.view = viewBack; viewBack = null; } else fitAll();
+}
 const editBar = () => doc.edit ? [el('button', { class: 'btn plein', onclick: exitEdit }, doc.edit.kind === 'symbol' ? 'Terminer le symbole' : 'Terminer le motif')] : [];
 
 // ---------- Motifs ----------
@@ -217,7 +222,7 @@ function defRow(kind, d) {
   const v = el('button', { class: 'vignette', type: 'button', draggable: kind === 'symbol' ? 'true' : null, title: kind === 'symbol' ? 'Clique pour placer, ou glisse sur la page' : 'Utiliser pour les prochaines formes', 'aria-label': kind === 'symbol' ? `Placer ${d.name}` : `Utiliser ${d.name}`, onclick: () => { if (kind === 'symbol') placeSymbol(d.id); else { S.fill = { type: 'pattern', ref: d.id, color: mainColor(d.nodes), opacity: 1, on: true }; toast(`Les prochaines formes auront le motif « ${d.name} »`); refresh(); } } });
   v.append(vignette(kind, d)); v.addEventListener('dragstart', e => { e.dataTransfer.setData('text/x-symbole', d.id); e.dataTransfer.effectAllowed = 'copy'; });
   return el('div', { class: 'peinture' }, v, el('input', { class: 'texte', value: d.name, 'aria-label': 'Nom', title: `${uses} utilisation${uses > 1 ? 's' : ''}`, onchange: e => { get().name = e.target.value.trim() || d.name; commit('Renommer'); } }), ib('pencil', `Modifier ${d.name}`, () => enterEdit(kind, d.id)),
-    ib('minus', `Supprimer ${d.name}`, () => { kind === 'symbol' ? deleteSymbol(d.id) : deletePattern(d.id); commit(kind === 'symbol' ? 'Supprimer un symbole' : 'Supprimer un motif'); if (uses) toast(kind === 'symbol' ? 'Symbole supprimé. Ses instances sont devenues des groupes.' : 'Motif supprimé. Les objets ont pris sa couleur principale.'); }));
+    ib('minus', `Supprimer ${d.name}`, () => { leaveEditOf(d.id); kind === 'symbol' ? deleteSymbol(d.id) : deletePattern(d.id); commit(kind === 'symbol' ? 'Supprimer un symbole' : 'Supprimer un motif'); if (uses) toast(kind === 'symbol' ? 'Symbole supprimé. Ses instances sont devenues des groupes.' : 'Motif supprimé. Les objets ont pris sa couleur principale.'); }));
 }
 function defPanels() {
   const s = doc.symbols || [], p = doc.patterns || [];
