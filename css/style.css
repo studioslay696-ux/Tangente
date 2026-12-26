@@ -226,6 +226,11 @@ input[type=range] { width: 100%; accent-color: var(--nature-texte); }
 .effet .rangee { align-items: center; } .nom-effet { flex: 1; font-weight: 600; } .effet.eteint .grille { opacity: .45; }
 .menu-effets { display: grid; min-width: 180px; padding: 4px; } .menu-effets button { text-align: left; padding: 6px 10px; }
 
+/* Nuances globales : une croix au survol pour supprimer */
+.nuance-case { position: relative; display: inline-flex; }
+.suppr-nuance { position: absolute; top: -6px; right: -6px; width: 16px; height: 16px; padding: 0; border-radius: 50%; border: 1px solid var(--trait); background: var(--champ); color: var(--encre); display: none; align-items: center; justify-content: center; cursor: pointer; }
+.suppr-nuance svg { width: 11px; height: 11px; } .nuance-case:hover .suppr-nuance, .nuance-case:focus-within .suppr-nuance { display: flex; } .suppr-nuance:hover { background: #C8321F; color: #fff; border-color: #C8321F; }
+
 /* Modificateurs */
 .btn.deroulant { width: 100%; display: flex; flex-wrap: nowrap; align-items: center; justify-content: space-between; } .btn.deroulant svg { width: 16px; height: 16px; } .pile-modifs { margin-top: 8px; }
 .modif { border: 1px solid var(--trait); border-radius: 6px; margin-top: 6px; } .modif:first-of-type { margin-top: 0; }
