@@ -57,16 +57,6 @@ function lpeApply(n, g) {
 }
 
 // ---------- Panneau ----------
-function lpePanel(n) {
-  const L = n.lpe || [], ch = (label, fn) => edit(label, q => { q.lpe = clone(q.lpe || []); fn(q.lpe); }, q => q.id === n.id);
-  const add = e => { const b = e.currentTarget; closePops(); const box = el('div', { class: 'pop menu-effets', role: 'menu', 'aria-label': 'Ajouter un effet' }, Object.entries(LPE).map(([k, d]) => el('button', { type: 'button', role: 'menuitem', onclick: () => { closePops(); ch('Ajouter un effet', l => l.push({ type: k, on: true, ...clone(d.d) })); } }, d.name))); document.body.append(box); placePop(box, b.getBoundingClientRect()); box.querySelector('button').focus(); };
-  return bloc('Effets de tracé', ib('plus', 'Ajouter un effet', add), L.length ? L.map((e, i) => { const d = LPE[e.type]; if (!d) return null; const set = o => ch(d.name, l => Object.assign(l[i], o));
-    return el('div', { class: 'effet' + (e.on === false ? ' eteint' : '') }, el('div', { class: 'rangee' }, el('span', { class: 'nom-effet' }, d.name), ib(e.on === false ? 'eyeoff' : 'eye', e.on === false ? 'Activer' : 'Désactiver', () => ch('Afficher un effet', l => { l[i].on = l[i].on === false; })),
-      ib('up', 'Monter', () => ch('Ordre des effets', l => l.splice(i - 1, 0, l.splice(i, 1)[0])), { off: i === 0 }), ib('down', 'Descendre', () => ch('Ordre des effets', l => l.splice(i + 1, 0, l.splice(i, 1)[0])), { off: i === L.length - 1 }), ib('minus', `Retirer ${d.name}`, () => ch('Retirer un effet', l => l.splice(i, 1)))),
-      el('div', { class: 'grille' }, d.ui(e, set)));
-  }) : el('p', { class: 'vide' }, 'Arrondis, zigzag, copies, symétrie, déformation… Le tracé d’origine reste modifiable.'),
-  L.length ? el('button', { class: 'btn', type: 'button', style: 'margin-top:8px', onclick: () => cmd('lpeapply').run() }, 'Appliquer les effets') : null);
-}
 function applyLpe() {
   const ns = need(q => VEC(q) && q.lpe?.length, 'Sélectionne un objet qui a des effets de tracé'); if (!ns.length) return;
   ns.forEach(q => { const g = geom(q); if (q.type === 'path') q.subs = g; else { toPathNode(q); q.subs = g; } delete q.lpe; }); commit('Appliquer les effets');

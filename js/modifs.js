@@ -1,0 +1,117 @@
+// Modificateurs, comme dans Blender : une pile par objet, ajoutée depuis un seul menu.
+// Chaque carte se règle, se masque, se duplique, se retire, ou se valide (l'effet devient définitif).
+// Familles : effets de tracé (n.lpe), contraintes (n.cons), aspect (opacité et fusion), ombre portée et flou (n.fx).
+// L'ordre suit les étapes du rendu : le tracé d'abord, puis la forme, l'aspect et les effets.
+const modFold = new Set(); // cartes repliées : `${id}:${famille}:${indice}`
+const MOD_FX = { shadow: 'Ombre portée', blur: 'Flou' };
+const aspOn = n => n.asp || n.aspKeep || n.opacity !== 1 || (n.blend || 'normal') !== 'normal';
+
+function modMenu(n, one, anchor) {
+  closePops();
+  const vec = one && VEC(n), path = one && n.type === 'path', fx = n.type !== 'adjust';
+  const item = (label, fn, off) => el('button', { type: 'button', role: 'menuitem', disabled: !!off, onclick: () => { closePops(); fn(); } }, label);
+  const head = t => el('p', { class: 'menu-titre' }, t);
+  const box = el('div', { class: 'pop menu-effets menu-modifs', role: 'menu', 'aria-label': 'Ajouter un modificateur' },
+    vec && [head('Tracé'), Object.entries(LPE).map(([k, d]) => item(d.name, () => edit('Ajouter : ' + d.name, q => { q.lpe = [...(q.lpe || []), { type: k, on: true, ...clone(d.d) }]; }, q => q.id === n.id)))],
+    path && [head('Forme'), item('Contraintes', () => edit('Ajouter : Contraintes', q => { q.consMod = true; }, q => q.id === n.id), n.cons?.length || n.consMod)],
+    [head('Aspect'), item('Opacité et fusion', () => edit('Ajouter : Aspect', q => { q.asp = true; }), aspOn(n))],
+    fx && [head('Effets'), item('Ombre portée', () => edit('Ajouter : Ombre portée', q => q.fx.push({ type: 'shadow', dx: 0, dy: 12, blur: 24, color: '#14202B', opacity: .35 }))), item('Flou', () => edit('Ajouter : Flou', q => q.fx.push({ type: 'blur', blur: 6 })))]);
+  document.body.append(box); placePop(box, anchor.getBoundingClientRect()); box.querySelector('button:not([disabled])')?.focus();
+}
+
+// Une carte : en-tête (plier, nom, actions) puis réglages
+function modCard(key, name, { off, eye, up, down, apply, applyOff, dup, remove }, body) {
+  const folded = modFold.has(key);
+  return el('div', { class: 'modif' + (off ? ' eteint' : '') },
+    el('div', { class: 'modif-tete' },
+      el('button', { type: 'button', class: 'ico plier' + (folded ? '' : ' ouvert'), title: folded ? 'Déplier' : 'Replier', 'aria-label': folded ? 'Déplier' : 'Replier', 'aria-expanded': String(!folded), onclick: () => { folded ? modFold.delete(key) : modFold.add(key); refresh(); } }, icon('chev')),
+      el('span', { class: 'nom-effet' }, name),
+      eye && ib(off ? 'eyeoff' : 'eye', off ? 'Afficher' : 'Masquer', eye),
+      up && ib('up', 'Monter', up), down && ib('down', 'Descendre', down),
+      dup && ib('dup', 'Dupliquer', dup),
+      ib('minus', `Retirer : ${name}`, remove),
+      apply && el('button', { type: 'button', class: 'btn valider', disabled: !!applyOff, title: applyOff || 'Rend l’effet définitif et retire le modificateur', onclick: apply }, 'Valider')),
+    !folded && el('div', { class: 'modif-corps' }, body));
+}
+
+function modPanel(n, one) {
+  const cards = [], id = n.id, me = q => q.id === id;
+  // Effets de tracé
+  if (one && VEC(n)) (n.lpe || []).forEach((e, i) => {
+    const d = LPE[e.type]; if (!d) return; const L = n.lpe, ch = (label, fn) => edit(label, q => { q.lpe = clone(q.lpe || []); fn(q.lpe); }, me), set = o => ch(d.name, l => Object.assign(l[i], o));
+    cards.push(modCard(`${id}:lpe:${i}`, d.name, {
+      off: e.on === false, eye: () => ch('Afficher un modificateur', l => { l[i].on = l[i].on === false; }),
+      up: i > 0 && (() => ch('Ordre des modificateurs', l => l.splice(i - 1, 0, l.splice(i, 1)[0]))), down: i < L.length - 1 && (() => ch('Ordre des modificateurs', l => l.splice(i + 1, 0, l.splice(i, 1)[0]))),
+      dup: () => ch('Dupliquer : ' + d.name, l => l.splice(i + 1, 0, clone(l[i]))), remove: () => ch('Retirer : ' + d.name, l => l.splice(i, 1)),
+      apply: () => lpeApplyOne(id, i),
+    }, el('div', { class: 'grille' }, d.ui(e, set))));
+  });
+  // Contraintes
+  if (one && n.type === 'path' && (n.cons?.length || n.consMod)) cards.push(modCard(`${id}:cons`, 'Contraintes', {
+    remove: () => edit('Retirer : Contraintes', q => { delete q.cons; delete q.consMod; }, me),
+    apply: () => edit('Valider : Contraintes', q => { delete q.cons; delete q.consMod; }, me), applyOff: !n.cons?.length && 'Aucune contrainte à valider',
+  }, consBody(n)));
+  // Aspect
+  if (aspOn(n)) {
+    const k = n.aspKeep, op = k ? k.opacity : n.opacity, bl = k ? k.blend : n.blend, bake = sels().every(q => (q.fills || q.strokes) && (q.aspKeep?.blend ?? q.blend ?? 'normal') === 'normal');
+    const setA = (label, fn) => edit(label, q => { const t = q.aspKeep || q; fn(t); });
+    cards.push(modCard(`${id}:asp`, 'Aspect', {
+      off: !!k, eye: () => edit('Afficher un modificateur', q => { if (q.aspKeep) { q.opacity = q.aspKeep.opacity; q.blend = q.aspKeep.blend; delete q.aspKeep; } else if (aspOn(q)) { q.aspKeep = { opacity: q.opacity, blend: q.blend || 'normal' }; q.opacity = 1; q.blend = 'normal'; } }),
+      remove: () => edit('Retirer : Aspect', q => { q.opacity = 1; q.blend = 'normal'; delete q.asp; delete q.aspKeep; }),
+      apply: () => edit('Valider : Aspect', q => { const o = q.aspKeep ? 1 : q.opacity; [...(q.fills || []), ...(q.strokes || [])].forEach(p => { p.opacity = (p.opacity ?? 1) * o; }); q.opacity = 1; q.blend = 'normal'; delete q.asp; delete q.aspKeep; }),
+      applyOff: !bake && 'Valider l’aspect ne marche que sur des formes et tracés en mode de fusion normal',
+    }, el('div', { class: 'grille' }, slider('Opacité', Math.round(op * 100), v => setA('Opacité', t => { t.opacity = v / 100; }), { unit: ' %' }), n.type !== 'adjust' && el('div', { class: 'large' }, pick('Mode de fusion', bl || 'normal', BLENDS, v => setA('Mode de fusion', t => { t.blend = v; }))))));
+  }
+  // Ombre portée et flou
+  if (n.type !== 'adjust') n.fx.forEach((f, i) => {
+    const e = k => v => edit('Effet', q => { if (q.fx[i]) q.fx[i][k] = v; }), name = MOD_FX[f.type] || 'Effet', F = n.fx;
+    const mv = j => edit('Ordre des modificateurs', q => { if (q.fx[i] && q.fx[j]) [q.fx[i], q.fx[j]] = [q.fx[j], q.fx[i]]; });
+    cards.push(modCard(`${id}:fx:${i}`, name, {
+      off: f.on === false, eye: () => e('on')(f.on === false),
+      up: i > 0 && (() => mv(i - 1)), down: i < F.length - 1 && (() => mv(i + 1)),
+      dup: () => edit('Dupliquer : ' + name, q => { if (q.fx[i]) q.fx.splice(i + 1, 0, clone(q.fx[i])); }), remove: () => edit('Retirer : ' + name, q => q.fx.splice(i, 1)),
+      apply: () => fxApply(i, f.type),
+    }, el('div', { class: 'grille' }, f.type === 'shadow' && el('div', { class: 'large peinture' }, chip({ type: 'solid', color: f.color, opacity: 1 }, 'Couleur de l’ombre', a => openPicker(a, { list: () => sels().map(q => q.fx[i]).filter(q => q?.color), done: () => commit('Couleur de l’ombre', 'fxc') })), el('span', { class: 'quoi' }, 'Couleur')),
+      num('Flou', f.blur, e('blur'), { min: 0, max: 500, key: 'fb' + i }), f.type === 'shadow' && [num('Opacité', f.opacity * 100, v => e('opacity')(v / 100), { min: 0, max: 100, unit: ' %', key: 'fo' + i }), num('X', f.dx, e('dx'), { key: 'fx' + i }), num('Y', f.dy, e('dy'), { key: 'fy' + i })])));
+  });
+  const add = ev => modMenu(n, one, ev.currentTarget);
+  return bloc('Modificateurs', ib('plus', 'Ajouter un modificateur', add), cards.length ? cards : el('p', { class: 'vide' }, 'Ajoute des effets de tracé, des contraintes, l’aspect, une ombre ou un flou. Chacun se règle, puis se valide quand il est bon.'));
+}
+
+// Valider un effet de tracé : il s'applique sur le tracé d'origine (comme s'il était le premier de la pile)
+function lpeApplyOne(id, i) {
+  const q = nodeOf(id), all = q?.lpe, e = all?.[i]; if (!e) return;
+  q.lpe = [{ ...e, on: true }]; const g = geom(q);
+  if (q.type !== 'path') toPathNode(q); q.subs = g;
+  q.lpe = all.filter((_, j) => j !== i); if (!q.lpe.length) delete q.lpe;
+  commit('Valider : ' + (LPE[e.type]?.name || 'effet'));
+}
+
+// Image de l'objet seul, avec les effets donnés, sur sa boîte élargie de pad
+function modRaster(n, fx, extra) {
+  const keep = n.fx; n.fx = fx;
+  try {
+    const pad = Math.ceil(Math.max(2, extra, ...leaves([n]).flatMap(q => (q.strokes || []).map(s => strokeMax(s) * 2)), ...fx.map(f => 2 * f.blur + Math.abs(f.dx || 0) + Math.abs(f.dy || 0)))), b0 = bounds(n);
+    const b = { x: Math.floor(b0.x - pad), y: Math.floor(b0.y - pad), w: Math.ceil(b0.w + 2 * pad), h: Math.ceil(b0.h + 2 * pad) }, k = Math.min(2, 4096 / Math.max(b.w, b.h)), c = document.createElement('canvas');
+    c.width = Math.round(b.w * k); c.height = Math.round(b.h * k); drawDoc(c.getContext('2d'), [k, 0, 0, k, -b.x * k, -b.y * k], { bg: false, nodes: [n] });
+    return { c, b, k };
+  } finally { n.fx = keep; }
+}
+// Valider une ombre : elle devient un calque pixel sous l'objet. Valider un flou : l'objet devient un calque pixel flouté.
+function fxApply(i, type) {
+  const ns = sels().filter(q => q.fx?.[i]?.type === type); if (!ns.length) return;
+  ns.forEach(n => {
+    const f = n.fx[i], at = locate(n.id); if (!at) return;
+    if (type === 'shadow') {
+      const { c, b, k } = modRaster(n, [], 2 * f.blur + Math.abs(f.dx) + Math.abs(f.dy)), t = document.createElement('canvas'), s = document.createElement('canvas');
+      t.width = s.width = c.width; t.height = s.height = c.height;
+      const tc = t.getContext('2d'); tc.drawImage(c, 0, 0); tc.globalCompositeOperation = 'source-in'; tc.fillStyle = col(f.color); tc.fillRect(0, 0, t.width, t.height);
+      const sc = s.getContext('2d'); sc.globalAlpha = f.opacity; sc.filter = `blur(${f.blur * k / 2}px)`; sc.drawImage(t, f.dx * k, f.dy * k);
+      n.fx.splice(i, 1); at.list.splice(at.i, 0, mkPixel(addBitmap(s), b.w, b.h, mTrans(b.x, b.y), 'Ombre de ' + n.name));
+    } else {
+      const { c, b } = modRaster(n, [{ ...f, on: true }], 0), p = mkPixel(addBitmap(c), b.w, b.h, mTrans(b.x, b.y), n.name);
+      p.opacity = n.opacity; p.blend = n.blend; p.fx = n.fx.filter((_, j) => j !== i); at.list.splice(at.i, 1, p); S.sel.delete(n.id); S.sel.add(p.id);
+    }
+  });
+  commit('Valider : ' + MOD_FX[type]);
+}

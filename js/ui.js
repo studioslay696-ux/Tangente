@@ -34,7 +34,7 @@ const ICO = {
   undo: '<path d="M7 4L3.500 7.500 7 11M4 7.500h7.500a4.500 4.500 0 0 1 0 9H8"/>', redo: '<path d="M13 4l3.500 3.500L13 11M16 7.500H8.500a4.500 4.500 0 0 0 0 9H12"/>',
   eye: '<path d="M2.500 10S5 5.500 10 5.500 17.500 10 17.500 10 15 14.500 10 14.500 2.500 10 2.500 10z"/><circle cx="10" cy="10" r="2"/>', eyeoff: '<path d="M2.500 10S5 5.500 10 5.500 17.500 10 17.500 10 15 14.500 10 14.500 2.500 10 2.500 10zM4 16L16 4"/>',
   lock: '<rect x="5" y="9" width="10" height="7"/><path d="M7 9V6.500a3 3 0 0 1 6 0V9"/>', unlock: '<rect x="5" y="9" width="10" height="7"/><path d="M7 9V6.500a3 3 0 0 1 5.800-1"/>',
-  plus: '<path d="M10 4.500v11M4.500 10h11"/>', minus: '<path d="M4.500 10h11"/>', up: '<path d="M5.500 12L10 7.500l4.500 4.500"/>', down: '<path d="M5.500 8L10 12.500l4.500-4.500"/>', close: '<path d="M5.500 5.500l9 9M14.500 5.500l-9 9"/>', chev: '<path d="M8 5.500l4.500 4.500L8 14.500"/>', pin: '<circle cx="10" cy="7" r="3.500"/><path d="M10 10.500V17"/>',
+  plus: '<path d="M10 4.500v11M4.500 10h11"/>', dup: '<rect x="3.500" y="6.500" width="9" height="10" rx="1"/><path d="M7.500 6.500V4.500a1 1 0 011-1h7a1 1 0 011 1v8a1 1 0 01-1 1h-3"/>', minus: '<path d="M4.500 10h11"/>', up: '<path d="M5.500 12L10 7.500l4.500 4.500"/>', down: '<path d="M5.500 8L10 12.500l4.500-4.500"/>', close: '<path d="M5.500 5.500l9 9M14.500 5.500l-9 9"/>', chev: '<path d="M8 5.500l4.500 4.500L8 14.500"/>', pin: '<circle cx="10" cy="7" r="3.500"/><path d="M10 10.500V17"/>',
   group: '<rect x="3.500" y="3.500" width="8" height="8"/><rect x="8.500" y="8.500" width="8" height="8"/>', box: '<path d="M3 6.500h14V16H3zM3 6.500l2-3h10l2 3M8 10h4"/>', clip: '<circle cx="10" cy="10" r="4.500"/><path d="M3 7V3h4M13 3h4v4M17 13v4h-4M7 17H3v-4"/>', trash: '<path d="M4 6h12M8 6V4h4v2M5.500 6l1 11h7l1-11"/>',
   newpixel: '<path d="M3.500 3.500h13v13h-13z"/><path class="p" d="M3.500 10H10v6.500H3.500zM10 3.500h6.500V10H10z"/>', adjust: '<circle cx="10" cy="10" r="6.500"/><path class="p" d="M10 3.500a6.500 6.500 0 0 1 0 13z"/>',
   union: '<path d="M3.500 3.500h9v4h4v9h-9v-4h-4z"/>', subtract: '<path d="M3.500 3.500h9v4h-5v5h-4z"/><path stroke-dasharray="1.500 2.500" d="M12.500 7.500h4v9h-9v-4"/>', intersect: '<path class="p" d="M7.500 7.500h5v5h-5z"/><path stroke-dasharray="1.500 2.500" d="M3.500 3.500h9v9h-9zM7.500 7.500h9v9h-9z"/>', exclude: '<path d="M3.500 3.500h9v9h-9zM7.500 7.500h9v9h-9z"/><path stroke-width="2.500" d="M8.500 11.500l3-3"/>',
@@ -275,18 +275,15 @@ function renderInspector() {
     }
     if (one && n.type === 'shape' && n.kind !== 'ellipse') o.push(bloc('Forme dynamique', null, el('div', { class: 'grille' }, num('Arrondi', n.r, v => edit('Arrondir', q => { q.r = v; }), { min: 0, key: 'sr' }), n.kind !== 'rect' && num(n.kind === 'star' ? 'Branches' : 'Côtés', n.sides, v => edit('Côtés', q => { q.sides = Math.round(v); }), { min: 3, max: 60 }), n.kind === 'star' && num('Intérieur', n.inner * 100, v => edit('Rayon intérieur', q => { q.inner = v / 100; }), { min: 1, max: 100, unit: ' %' }))));
     if (one && n.type === 'bool') o.push(bloc('Booléen vivant', null, el('div', { class: 'rangee' }, Object.entries(BOOL_NAMES).map(([k, l]) => ib(k, l, () => boolean(k), { on: n.op === k })), el('button', { class: 'btn', style: 'margin-left:8px', onclick: flatten }, 'Aplatir'))));
-    if (one && VEC(n)) o.push(lpePanel(n));
     if (one && n.type === 'symbol') o.push(symbolPanel(n));
     if (one && n.rep) o.push(repPanel(n));
     if (one && n.type === 'text') o.push(textPanel(n));
-    if (one && n.type === 'path' && (n.cons?.length || S.tool === 'direct')) o.push(consPanel(n));
     if (one && n.type === 'path' && n.subs.length > 1) o.push(bloc('Trous', null, pick('Règle de remplissage', n.rule, [['nonzero', 'Selon le sens du tracé'], ['evenodd', 'Un sur deux']], v => edit('Règle de remplissage', q => { q.rule = v; }))));
     if (bs.length) o.push(paintPanel('fills', 'Remplissages', bs), paintPanel('strokes', 'Contours', bs));
     else if (ps.length && !ns.some(q => q.rep || q.type === 'pixel')) o.push(paintPanel('fills', 'Remplissages du groupe', ps), paintPanel('strokes', 'Contours du groupe', ps));
     if (one && n.mask) o.push(maskPanel(n));
     if (one && (n.type === 'pixel' || n.type === 'adjust')) o.push(adjPanel(n), ...tonePanels(n));
-    o.push(bloc('Aspect', null, el('div', { class: 'grille' }, slider('Opacité', Math.round(n.opacity * 100), v => edit('Opacité', q => { q.opacity = v / 100; }), { unit: ' %' }), n.type !== 'adjust' && el('div', { class: 'large' }, pick('Mode de fusion', n.blend, BLENDS, v => edit('Mode de fusion', q => { q.blend = v; }))))));
-    if (n.type !== 'adjust') o.push(fxPanel(n));
+    o.push(modPanel(n, one));
   }
   root.replaceChildren(...o.filter(Boolean)); root.scrollTop = top;
 }
@@ -330,12 +327,6 @@ function repPanel(n) {
 function adjPanel(n) {
   const e = k => v => edit('Réglage', q => { q.adj = { ...ADJ0, ...q.adj, [k]: v }; }), a = { ...ADJ0, ...n.adj };
   return bloc(n.type === 'adjust' ? 'Réglage des calques du dessous' : 'Réglages de l’image', ib('undo', 'Remettre à zéro', () => edit('Remettre à zéro', q => { q.adj = { ...ADJ0 }; })), el('div', { class: 'grille' }, slider('Luminosité', a.brightness, e('brightness'), { max: 200 }), slider('Contraste', a.contrast, e('contrast'), { max: 200 }), slider('Saturation', a.saturate, e('saturate'), { max: 200 }), slider('Teinte', a.hue, e('hue'), { min: -180, max: 180 }), slider('Noir et blanc', a.grayscale, e('grayscale')), slider('Sépia', a.sepia, e('sepia')), slider('Inverser', a.invert, e('invert'))));
-}
-function fxPanel(n) {
-  const e = (i, k) => v => edit('Effet', q => { if (q.fx[i]) q.fx[i][k] = v; });
-  return bloc('Effets', el('div', { class: 'rangee' }, el('button', { class: 'btn', onclick: () => edit('Ombre portée', q => q.fx.push({ type: 'shadow', dx: 0, dy: 12, blur: 24, color: '#14202B', opacity: .35 })) }, 'Ombre'), el('button', { class: 'btn', onclick: () => edit('Flou', q => q.fx.push({ type: 'blur', blur: 6 })) }, 'Flou')),
-    n.fx.map((f, i) => el('div', { class: 'contour' }, el('div', { class: 'peinture' }, f.type === 'shadow' && chip({ type: 'solid', color: f.color, opacity: 1 }, 'Couleur de l’ombre', a => openPicker(a, { list: () => sels().map(q => q.fx[i]).filter(q => q?.color), done: () => commit('Couleur de l’ombre', 'fxc') })), el('span', { class: 'quoi' }, f.type === 'shadow' ? 'Ombre portée' : 'Flou'), ib(f.on === false ? 'eyeoff' : 'eye', 'Afficher ou masquer l’effet', () => e(i, 'on')(f.on === false)), ib('minus', 'Retirer l’effet', () => edit('Retirer un effet', q => q.fx.splice(i, 1)))),
-      el('div', { class: 'grille' }, num('Flou', f.blur, e(i, 'blur'), { min: 0, max: 500, key: 'fb' + i }), f.type === 'shadow' && [num('Opacité', f.opacity * 100, v => e(i, 'opacity')(v / 100), { min: 0, max: 100, unit: ' %', key: 'fo' + i }), num('X', f.dx, e(i, 'dx'), { key: 'fx' + i }), num('Y', f.dy, e(i, 'dy'), { key: 'fy' + i })]))));
 }
 
 // ---------- Calques ----------

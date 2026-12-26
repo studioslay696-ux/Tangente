@@ -112,13 +112,13 @@ function drawCons(ctx, n) {
 const fmt = v => String(round(v, 1)).replace('.', ',');
 
 // ---------- Panneau ----------
-function consPanel(n) {
+function consBody(n) { // contenu de la carte « Contraintes » des modificateurs
   const L = n.cons || [], m = consPts(n), bad = consBad(n), mine = [...S.pts].some(k => k.startsWith(n.id + '|'));
   const btn = t => el('button', { class: 'btn contrainte', type: 'button', disabled: !mine || !consFor(t), title: CONS_HELP[t], onclick: () => addCons(t) }, el('b', {}, CONS[t].mark || '↔'), CONS[t].name);
-  return bloc('Contraintes', null,
+  return [
     el('div', { class: 'grille-cons' }, Object.keys(CONS).map(btn)),
     !mine && el('p', { class: 'vide' }, 'Choisis des points avec la sélection directe (A), puis une contrainte. Maj + clic pour en prendre plusieurs.'),
     L.map((c, i) => consAlive(c, m) && el('div', { class: 'rangee cons-ligne' + (bad.has(i) ? ' conflit' : '') }, el('span', { class: 'nom-effet' }, CONS[c.type].name, c.off ? ' (en conflit, ignorée)' : bad.has(i) ? ' (non tenue)' : ''),
       c.type === 'dist' && num('Valeur', c.v, v => { if (!(v > 0)) return; const q = nodeOf(n.id); q.cons[i].v = v; solveCons(q, new Set(c.p.slice(0, 1))); q.subs.forEach(autoSmooth); commit('Cote'); }, { min: .01, key: 'cv' + i }),
-      ib('minus', `Retirer : ${CONS[c.type].name}`, () => edit('Retirer une contrainte', q => { q.cons.splice(i, 1); q.cons.forEach(z => { if (z.off) { const keep = clone(q.subs); delete z.off; if (!solveCons(q)) { q.subs = keep; z.off = true; } } }); solveCons(q); }, q => q.id === n.id)))));
+      ib('minus', `Retirer : ${CONS[c.type].name}`, () => edit('Retirer une contrainte', q => { q.cons.splice(i, 1); q.cons.forEach(z => { if (z.off) { const keep = clone(q.subs); delete z.off; if (!solveCons(q)) { q.subs = keep; z.off = true; } } }); solveCons(q); }, q => q.id === n.id))))];
 }
