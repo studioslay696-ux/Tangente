@@ -267,7 +267,7 @@ const CMD = [
   C('new', 'Nouveau document', () => $('#nouveau').showModal()),
   C('open', 'Ouvrir ou importer…', () => $('#fichier').click(), 'ctrl+o'),
   C('prev', 'Rouvrir le document précédent', () => reopenPrevious()),
-  C('save', 'Enregistrer le fichier', () => saveFile(), 'ctrl+s'),
+  C('save', 'Enregistrer le fichier', () => saveFile(), 'ctrl+s'), C('compact', 'Alléger le stockage…', () => compactStorage()),
   C('export', 'Exporter…', () => openExport(), 'ctrl+shift+e'),
   C('print', 'Imprimer ou PDF…', () => printPdf(), 'ctrl+p'),
   C('undo', 'Annuler', undo, 'ctrl+z'), C('redo', 'Rétablir', redo, 'ctrl+shift+z'),
@@ -300,7 +300,7 @@ const CMD = [
 ];
 const cmd = id => CMD.find(c => c.id === id);
 const MENUS = {
-  Fichier: ['new', 'open', 'prev', 'save', '-', 'capture', 'material', '-', 'export', 'print', 'verify'],
+  Fichier: ['new', 'open', 'prev', 'save', 'compact', '-', 'capture', 'material', '-', 'export', 'print', 'verify'],
   Édition: ['undo', 'redo', '-', 'cut', 'copy', 'paste', 'pastein', 'dup', 'del', '-', 'all', 'samefill', 'samestroke'],
   Objet: ['group', 'ungroup', 'clip', '-', 'symbol', 'symedit', 'symdetach', 'pattern', 'editdone', '-', 'brushart', 'brushpat', 'brushsca', '-', 'blend', 'contrast', '-', 'front', 'fwd', 'bwd', 'back', '-', 'rotr', 'rotl', 'fliph', 'flipv', '-', 'radial', 'mirror', 'grid', '-', 'textpath', 'outtext', 'outkeep', 'raster'],
   Tracé: ['union', 'subtract', 'intersect', 'exclude', '-', 'flatten', 'outline', 'offset', '-', 'simplify', 'join', 'unjoin', 'reverse', '-', 'lpeapply'],
@@ -336,3 +336,37 @@ const removeEmpty = () => { const q = locate(pen.id); q.list.splice(q.i, 1); S.s
 addEventListener('keyup', e => { if (e.key === ' ') { keys.space = false; if (!panning) dessus.style.cursor = tools[S.tool].cursor; } });
 addEventListener('blur', () => { keys.space = false; });
 addEventListener('paste', e => { if (typing(e)) return; const f = [...(e.clipboardData?.files || [])]; if (f.length) { e.preventDefault(); f.forEach(importFile); } else paste(); });
+
+// ---------- Alléger le stockage ----------
+// Vide l'historique (sauf l'état actuel et les états épinglés), supprime la copie de secours du document précédent
+// et retire de la bibliothèque les polices importées que le document n'utilise plus. Ne s'annule pas : on confirme d'abord.
+// taille de ce que Tangente garde (document, copie de secours, polices) : images et polices comptées à leur vrai poids
+const recSize = v => { let n = 0; const t = JSON.stringify(v ?? null, (k, x) => { if (x instanceof Blob) { n += x.size; return 0; } if (x instanceof ArrayBuffer) { n += x.byteLength; return 0; } return x; }); return n + t.length; };
+const storageUsed = async () => { try { return (await Promise.all(['doc', 'prev', 'fonts'].map(kvGet))).reduce((a, v) => a + recSize(v), 0); } catch { return null; } };
+const fmtSize = o => o >= 1048576 ? `${String(round(o / 1048576, 1)).replace('.', ',')} Mo` : `${Math.max(1, Math.round(o / 1024))} Ko`;
+async function compactStorage() {
+  const states = Object.values(hist.nodes).filter(n => !n.pin && n.id !== hist.cur).length, prev = !!(await kvGet('prev'))?.hist;
+  const unused = () => { const txt = JSON.stringify(histData()); return [...userFonts].filter(([, f]) => !txt.includes('"font":' + JSON.stringify(f.family))); };
+  const fams = [...new Set(unused().map(([, f]) => f.family))];
+  if (!states && !prev && !fams.length) return toast('Rien à alléger : le stockage est déjà au plus juste');
+  const li = t => el('li', {}, t);
+  const d = el('dialog', { class: 'alleger', 'aria-labelledby': 'alleger-titre' }, el('form', { method: 'dialog' },
+    el('h2', { id: 'alleger-titre' }, 'Alléger le stockage'),
+    el('ul', {}, states ? li(`Retirer ${states} état${states > 1 ? 's' : ''} de l’historique (l’état actuel${Object.values(hist.nodes).some(n => n.pin) ? ' et les états épinglés restent' : ' reste'}).`) : null,
+      prev ? li('Supprimer la copie de secours du document précédent.') : null,
+      fams.length ? li(`Retirer ${fams.length > 1 ? 'les polices importées' : 'la police importée'} que ce document n’utilise pas : ${fams.join(', ')}.`) : null),
+    el('p', { class: 'vide' }, 'Tes dessins ne changent pas, mais ce qui est retiré ne pourra pas être retrouvé, même avec Ctrl+Z.'),
+    el('div', { class: 'actions' }, el('button', { class: 'btn', value: 'annuler', type: 'submit', formnovalidate: true }, 'Annuler'), el('button', { class: 'btn plein', value: 'ok', type: 'submit' }, 'Alléger'))));
+  document.body.append(d); d.addEventListener('close', async () => {
+    d.remove(); if (d.returnValue !== 'ok') return;
+    const before = await storageUsed();
+    Object.values(hist.nodes).filter(n => !n.pin && n.id !== hist.cur).forEach(n => { if (hist.nodes[n.id]) dropState(n.id); });
+    lastCommit = { key: null, t: 0 };
+    try { await kvSet('prev', null); } catch { /* rien à supprimer */ }
+    const gone = unused(); gone.forEach(([k]) => userFonts.delete(k)); if (gone.length) await saveFontLib();
+    clearTimeout(saveTimer); await saveNow(); refresh();
+    const after = await storageUsed(), won = before !== null && after !== null ? before - after : 0;
+    toast(won > 0 ? `Stockage allégé : ${fmtSize(won)} libérés` : 'Stockage allégé');
+  }, { once: true });
+  d.showModal(); d.querySelector('button.plein').focus();
+}
