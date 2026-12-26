@@ -178,24 +178,36 @@
   }
 
   // ---------- Écrire dans une carte ----------
+  // On écrit dans un champ texte posé dans la carte : il grandit avec le texte
   function startEdit(id) {
-    finishEdit(); const d = cartes.querySelector(`[data-id="${id}"] .pl-texte`); if (!d) return;
-    editing = { id, before: snap() }; d.contentEditable = 'plaintext-only'; if (d.contentEditable !== 'plaintext-only') d.contentEditable = 'true';
-    delete d.dataset.vide; d.closest('.pl-carte').classList.add('ecrit'); d.focus();
-    const r = document.createRange(); r.selectNodeContents(d); r.collapse(false); const s = getSelection(); s.removeAllRanges(); s.addRange(r);
-    d.addEventListener('input', () => drawLinks());
+    finishEdit(); const d = cartes.querySelector(`[data-id="${id}"] .pl-texte`), c = byId(id); if (!d || !c) return;
+    editing = { id, before: snap() };
+    const ta = el('textarea', { class: 'pl-saisie', rows: 1, 'aria-label': c.kind === 'titre' ? 'Titre' : 'Note', placeholder: c.kind === 'titre' ? 'Titre' : 'Note' }); ta.value = c.text || '';
+    const grow = () => { ta.style.height = 'auto'; ta.style.height = ta.scrollHeight + 'px'; drawLinks(); };
+    ta.addEventListener('input', grow); delete d.dataset.vide; d.replaceChildren(ta); d.closest('.pl-carte').classList.add('ecrit');
+    grow(); ta.focus(); ta.setSelectionRange(ta.value.length, ta.value.length);
   }
   function finishEdit() {
     if (!editing) return; const { id, before } = editing; editing = null;
-    const d = cartes.querySelector(`[data-id="${id}"] .pl-texte`), c = byId(id); if (!d || !c) return;
-    const t = d.innerText.replace(/\n+$/, ''); d.contentEditable = 'false';
+    const ta = cartes.querySelector(`[data-id="${id}"] .pl-saisie`), c = byId(id); if (!ta || !c) { render(); return; }
+    const t = ta.value.replace(/\s+$/, '');
     if (t !== (c.text || '')) { undo.push(before); redo = []; c.text = t; save(); }
     render();
+  }
+  // Listes comme dans Notion : Entrée sur une ligne « - », « • », « * » ou « 1. » remet la puce (ou le numéro suivant) ;
+  // Entrée sur une puce vide la retire et termine la liste. Maj+Entrée va à la ligne sans puce.
+  function listEnter(ta) {
+    const v = ta.value, i = ta.selectionStart, j = ta.selectionEnd, a = v.lastIndexOf('\n', i - 1) + 1, line = v.slice(a, i);
+    const m = line.match(/^(\s*)([-*•]|(\d+)([.)]))\s/); if (!m) return false;
+    const after = v.slice(j, (v.indexOf('\n', j) + 1 || v.length + 1) - 1);
+    if (!line.slice(m[0].length).trim() && !after.trim()) ta.setRangeText(m[1], a, j, 'end'); // puce vide : fin de la liste
+    else ta.setRangeText('\n' + m[1] + (m[3] ? `${+m[3] + 1}${m[4]}` : m[2]) + ' ', i, j, 'end');
+    ta.dispatchEvent(new Event('input')); return true;
   }
 
   // ---------- Souris ----------
   vue.addEventListener('pointerdown', e => {
-    if (editing && e.target.closest('.pl-texte[contenteditable=true], .pl-texte[contenteditable=plaintext-only]')) return;
+    if (editing && e.target.closest('.pl-saisie')) return;
     finishEdit(); closePops(); document.activeElement?.blur?.();
     const p = toWorld(e.clientX, e.clientY), cardD = e.target.closest('.pl-carte'), id = cardD?.dataset.id, lk = e.target.dataset?.lien;
     const now = performance.now(), dbl = e.button === 0 && now - lastDown.t < 350 && Math.hypot(e.clientX - lastDown.x, e.clientY - lastDown.y) < 6 && lastDown.id === (id || null);
@@ -262,7 +274,7 @@
     if (/^(INPUT|TEXTAREA|SELECT)$/.test(e.target.tagName) && !editing) return; // champs : le dessin les ignore déjà
     e.stopPropagation();
     if (document.querySelector('.pop')) { if (e.key === 'Escape') { e.preventDefault(); closePops(); } return; }
-    if (editing) { if (e.key === 'Escape' || (e.key === 'Enter' && (e.ctrlKey || e.metaKey))) { e.preventDefault(); finishEdit(); } else if (e.key === 'Tab') { e.preventDefault(); const id = editing.id; finishEdit(); sel = new Set([id]); child(); } return; }
+    if (editing) { if (e.key === 'Enter' && !e.shiftKey && !e.ctrlKey && !e.metaKey && !e.altKey && !e.isComposing && listEnter(e.target)) e.preventDefault(); else if (e.key === 'Escape' || (e.key === 'Enter' && (e.ctrlKey || e.metaKey))) { e.preventDefault(); finishEdit(); } else if (e.key === 'Tab') { e.preventDefault(); const id = editing.id; finishEdit(); sel = new Set([id]); child(); } return; }
     const k = e.key.toLowerCase(), mod = e.ctrlKey || e.metaKey, ok = () => e.preventDefault();
     if (k === ' ') { ok(); space = true; vue.classList.add('main-prete'); return; }
     if (mod && k === 'z') { ok(); e.shiftKey ? back(redo, undo) : back(undo, redo); return; }

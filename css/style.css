@@ -387,6 +387,8 @@ body.mode-planche #outils, body.mode-planche main, body.mode-planche #cote, body
 .pl-carte.choisie { box-shadow: 0 0 0 2px var(--bleu-clair), 0 4px 14px rgb(15 30 50 / .14); }
 .pl-note { padding: 10px 12px; min-height: 44px; } .pl-texte { white-space: pre-wrap; overflow-wrap: anywhere; line-height: 1.45; outline: none; min-height: 1.45em; }
 .pl-texte[data-vide]::before { content: attr(data-vide); color: var(--gris); opacity: .7; }
+.pl-saisie { display: block; width: 100%; resize: none; overflow: hidden; border: 0; padding: 0; margin: 0; background: none; color: inherit; font: inherit; line-height: inherit; letter-spacing: inherit; outline: none; }
+.pl-saisie::placeholder { color: var(--gris); opacity: .7; }
 .pl-carte.ecrit { cursor: text; } .pl-carte.ecrit .pl-texte { user-select: text; cursor: text; }
 .t-jaune { background: var(--t-jaune); } .t-bleu { background: var(--t-bleu); } .t-rose { background: var(--t-rose); } .t-vert { background: var(--t-vert); } .t-gris { background: var(--t-gris); }
 .pl-teinte.t-blanc { background: var(--t-blanc); }
