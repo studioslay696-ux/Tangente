@@ -117,6 +117,41 @@ function average(axis) {
   for (const a of axis) { const m = q.reduce((s, o) => s + o.p[a], 0) / q.length; q.forEach(o => { o.p[a] = m; }); }
   commit('Aligner les points');
 }
+// Subdiviser comme dans Blender : des coupes régulières (même longueur) sur les segments entre les points choisis.
+// Un seul point choisi : ses deux segments voisins. Coupes et lissage se règlent encore juste après (sans nouvel état).
+let subdivLast = null; // { h: état d'historique créé, before: [[id, subs]], pts: points choisis au départ }
+const ptsKey = () => [...S.pts].sort().join(), subdivLive = () => subdivLast && subdivLast.h === hist.cur && subdivLast.out === ptsKey(); // le réglage ne vaut que tant que rien d'autre n'a changé
+function subdivide(again = false) {
+  S.subCuts ??= 1; S.subSmooth ??= 0;
+  if (again && subdivLive()) { subdivLast.before.forEach(([id, subs]) => { const n = nodeOf(id); if (n) n.subs = clone(subs); }); S.pts = new Set(subdivLast.pts); }
+  else { again = false; subdivLast = null; }
+  const q = ptsSel(); if (!q.length) return toast('Choisis des points avec la sélection directe');
+  const groups = new Map(); q.forEach(o => { const k = o.node.id + '|' + o.si; if (!groups.has(k)) groups.set(k, { o, set: new Set() }); groups.get(k).set.add(o.i); });
+  const work = []; // [sub, segments]
+  groups.forEach(({ o, set }) => { const s = o.sub, n = s.pts.length, segs = []; for (let i = 0; i < segCount(s); i++) if (set.has(i) && set.has((i + 1) % n)) segs.push(i); work.push({ o, s, set, segs }); });
+  if (!work.some(w => w.segs.length)) work.forEach(w => { const n = w.s.pts.length; w.set.forEach(i => { [i, w.s.closed ? (i - 1 + n) % n : i - 1].forEach(j => { if (j >= 0 && j < segCount(w.s) && !w.segs.includes(j)) w.segs.push(j); }); }); });
+  if (!work.some(w => w.segs.length)) return toast('Pas de segment à couper ici');
+  const before = [...new Set(work.map(w => w.o.node))].map(n => [n.id, clone(n.subs)]), start = [...S.pts];
+  const cuts = clamp(Math.round(S.subCuts), 1, 64), sm = clamp(S.subSmooth, 0, 100) / 100;
+  work.forEach(({ s, set, segs }) => {
+    set.forEach(i => { s.pts[i]._on = 1; });
+    segs.sort((a, b) => b - a).forEach(i => {
+      const N = s.pts.length, a = s.pts[i], b = s.pts[(i + 1) % N], c = seg(s, i), line = isLine(c);
+      // lissage : sur un segment droit, les nouveaux points suivent une courbe qui prolonge les segments voisins
+      const pv = s.pts[s.closed ? (i - 1 + N) % N : i - 1], nx = s.pts[s.closed ? (i + 2) % N : i + 2];
+      const ta = pv && pv !== b ? { x: (b.x - pv.x) / 2, y: (b.y - pv.y) / 2 } : { x: b.x - a.x, y: b.y - a.y };
+      const tb = nx && nx !== a ? { x: (nx.x - a.x) / 2, y: (nx.y - a.y) / 2 } : { x: b.x - a.x, y: b.y - a.y };
+      const herm = t => { const t2 = t * t, t3 = t2 * t, h1 = 2 * t3 - 3 * t2 + 1, h2 = t3 - 2 * t2 + t, h3 = -2 * t3 + 3 * t2, h4 = t3 - t2; return { x: h1 * a.x + h2 * ta.x + h3 * b.x + h4 * tb.x, y: h1 * a.y + h2 * ta.y + h3 * b.y + h4 * tb.y }; };
+      let idx = i; const made = [];
+      for (let j = 1; j <= cuts; j++) { const r = seg(s, idx); idx = insertPoint(s, idx, bezTimeAt(r, bezLen(r) / (cuts + 2 - j))); s.pts[idx]._new = 1; made.push(s.pts[idx]); }
+      if (line && sm > 0) made.forEach((p, j) => { const h = herm((j + 1) / (cuts + 1)); p.x += (h.x - p.x) * sm; p.y += (h.y - p.y) * sm; p.k = 'u'; });
+    });
+    autoSmooth(s);
+  });
+  S.pts = new Set(); work.forEach(({ o, s }) => s.pts.forEach((p, i) => { if (p._on || p._new) S.pts.add(pid(o.node, o.si, i)); delete p._on; delete p._new; }));
+  if (again) { subdivLast.out = ptsKey(); hist.nodes[hist.cur].doc = clone(doc); hist.nodes[hist.cur].thumb = null; hist.nodes[hist.cur].label = cuts > 1 ? `Subdiviser (${cuts} coupes)` : 'Subdiviser'; saveSoon(); refresh(); return; }
+  commit(cuts > 1 ? `Subdiviser (${cuts} coupes)` : 'Subdiviser'); subdivLast = { h: hist.cur, before, pts: start, out: ptsKey() };
+}
 function removeSel() {
   const qp = S.pts.size ? ptsSel() : [];
   if (qp.length) {
@@ -225,7 +260,7 @@ const CMD = [
   C('front', 'Premier plan', () => arrange(2), 'ctrl+shift+]'), C('fwd', 'Avancer', () => arrange(1), 'ctrl+]'), C('bwd', 'Reculer', () => arrange(-1), 'ctrl+['), C('back', 'Arrière-plan', () => arrange(-2), 'ctrl+shift+['),
   C('union', 'Union', () => boolean('union')), C('subtract', 'Soustraction', () => boolean('subtract')), C('intersect', 'Intersection', () => boolean('intersect')), C('exclude', 'Exclusion', () => boolean('exclude')),
   C('flatten', 'Convertir en tracé', flatten), C('outline', 'Vectoriser le contour', outlineStroke), C('offset', 'Décaler le tracé…', () => ask('Distance (négative vers l’intérieur)', 10, offsetPath)),
-  C('simplify', 'Simplifier', simplify), C('unjoin', 'Détacher les lignes reliées', () => unjoinSel()), C('join', 'Joindre', join, 'ctrl+j'),
+  C('simplify', 'Simplifier', simplify), C('subdivide', 'Subdiviser les points choisis', () => subdivide()), C('unjoin', 'Détacher les lignes reliées', () => unjoinSel()), C('join', 'Joindre', join, 'ctrl+j'),
   C('reverse', 'Inverser le sens', () => { const n = need(q => q.type === 'path', 'Sélectionne un tracé'); if (n.length) { n.forEach(q => { q.subs.forEach(reverseSub); flipStrokes(q); }); commit('Inverser le sens'); } }),
   C('rotr', 'Pivoter de 90° à droite', () => rotateSel(90), 'ctrl+alt+r'), C('rotl', 'Pivoter de 90° à gauche', () => rotateSel(-90), 'ctrl+alt+l'),
   C('fliph', 'Symétrie horizontale', () => flip('x')), C('flipv', 'Symétrie verticale', () => flip('y')),
