@@ -226,7 +226,7 @@ function defRow(kind, d) {
 }
 function defPanels() {
   const p = doc.patterns || [];
-  return [bloc('Motifs', ib('plus', 'Dessiner un nouveau motif', createPattern), p.length ? p.map(d => defRow('pattern', d)) : el('p', { class: 'vide' }, 'Dessine une tuile avec le bouton +, ou choisis Motif dans la couleur d’un objet.'))];
+  return [bloc('Motifs', ib('plus', 'Dessiner un nouveau motif', createPattern), S.fill?.type === 'pattern' && el('div', { class: 'rangee', style: 'margin-bottom:8px;gap:8px;align-items:center;flex-wrap:nowrap' }, el('span', { class: 'vide', style: 'flex:1' }, `Prochaines formes : motif « ${patDef(S.fill.ref)?.name || '?'} »`), el('button', { class: 'btn', type: 'button', onclick: () => { S.fill = { ...S.fill, type: 'solid', color: S.fill.color || '#2B5FB3' }; delete S.fill.ref; toast('Les prochaines formes seront sans motif'); refresh(); } }, 'Sans motif')), p.length ? p.map(d => defRow('pattern', d)) : el('p', { class: 'vide' }, 'Dessine une tuile avec le bouton +, ou choisis Motif dans la couleur d’un objet.'))];
 }
 const LAYOUTS = [['grid', 'Grille'], ['brick', 'Brique, lignes décalées'], ['column', 'Brique, colonnes décalées'], ['hex', 'Hexagone']];
 function editPanel() { // à la place des plans de travail pendant la modification
@@ -253,7 +253,8 @@ function symbolBody(n) { // contenu de la carte « Symbole » des modificateurs
 // Partie « Motif » du sélecteur de couleur
 function patternPicker({ list, apply, draw }) {
   const p = list()[0], t = patT(p), ps = (doc.patterns || []).filter(d => usable('pattern', d)), st = (k, v) => apply(q => { q.t = { ...patT(q), [k]: v }; }, 'Placer le motif'), known = patDef(p.ref);
-  return [ps.length ? el('div', { class: 'motifs' }, ps.map(d => { const b = el('button', { class: 'vignette', type: 'button', title: d.name, 'aria-label': d.name, 'aria-pressed': String(p.ref === d.id), onclick: () => { apply(q => { q.ref = d.id; }, 'Choisir un motif'); draw(); } }); const c = vignette('pattern', d), k = newCanvas(c.width, c.height); k.getContext('2d').drawImage(c, 0, 0); b.append(k); return b; })) : null,
+  const none = el('button', { class: 'vignette sans-motif', type: 'button', title: 'Sans motif : revenir à la couleur unie', 'aria-label': 'Sans motif', onclick: () => { apply(q => { q.type = 'solid'; q.color ||= '#17242E'; }, 'Sans motif'); draw(); } }, el('span', {}, 'Sans motif'));
+  return [ps.length ? el('div', { class: 'motifs' }, none, ps.map(d => { const b = el('button', { class: 'vignette', type: 'button', title: d.name, 'aria-label': d.name, 'aria-pressed': String(p.ref === d.id), onclick: () => { apply(q => { q.ref = d.id; }, 'Choisir un motif'); draw(); } }); const c = vignette('pattern', d), k = newCanvas(c.width, c.height); k.getContext('2d').drawImage(c, 0, 0); b.append(k); return b; })) : null,
     known && el('div', { class: 'grille' }, num('Échelle', t.s * 100, v => st('s', v / 100), { min: 1, max: 5000, step: 5, unit: ' %', key: 'ms' }), num('Angle', -t.a, v => st('a', -v), { min: -360, max: 360, unit: '°', key: 'ma' }), num('X', t.x, v => st('x', v), { key: 'mx' }), num('Y', t.y, v => st('y', v), { key: 'my' }), el('button', { class: 'btn large', type: 'button', onclick: () => { closePops(); enterEdit('pattern', p.ref); } }, 'Modifier ce motif')),
     el('div', {}, el('p', { class: 'vide', style: 'margin-bottom:5px' }, 'Ajouter un modèle'), el('div', { class: 'modeles' }, Object.entries(MODELS).map(([k, [l]]) => el('button', { class: 'btn', type: 'button', onclick: () => { const d = addModel(k, p.color); apply(q => { q.ref = d.id; }, 'Ajouter un motif'); draw(); } }, l))))];
 }

@@ -231,6 +231,9 @@ input[type=range] { width: 100%; accent-color: var(--nature-texte); }
 .suppr-nuance { position: absolute; top: -6px; right: -6px; width: 16px; height: 16px; padding: 0; border-radius: 50%; border: 1px solid var(--trait); background: var(--champ); color: var(--encre); display: none; align-items: center; justify-content: center; cursor: pointer; }
 .suppr-nuance svg { width: 11px; height: 11px; } .nuance-case:hover .suppr-nuance, .nuance-case:focus-within .suppr-nuance { display: flex; } .suppr-nuance:hover { background: #C8321F; color: #fff; border-color: #C8321F; }
 
+.vignette.sans-motif { display: flex; align-items: center; justify-content: center; text-align: center; font-size: 10px; line-height: 1.05; padding: 0; color: var(--gris); background: repeating-linear-gradient(135deg, transparent 0 6px, var(--creux) 6px 7px); }
+.vignette.sans-motif span { background: var(--panneau); padding: 1px 2px; border-radius: 3px; }
+
 /* Modificateurs */
 .btn.deroulant { width: 100%; display: flex; flex-wrap: nowrap; align-items: center; justify-content: space-between; } .btn.deroulant svg { width: 16px; height: 16px; } .pile-modifs { margin-top: 8px; }
 .modif { border: 1px solid var(--trait); border-radius: 6px; margin-top: 6px; } .modif:first-of-type { margin-top: 0; }
