@@ -18,6 +18,7 @@ Object.assign(ICO, {
   m_shadow: '<rect x="3" y="3" width="10" height="10"/><path d="M13 7h4v10H7v-4" opacity=".55"/>',
   m_blur: '<rect x="3.500" y="3.500" width="13" height="13" rx="2" stroke-dasharray="2 2"/><circle cx="10" cy="10" r="2.500"/>',
 });
+ICO.m_symbol = ICO.symbol;
 const modIco = k => icon(ICO['m_' + k] ? 'm_' + k : 'path');
 const aspOn = n => n.asp || n.aspKeep || n.opacity !== 1 || (n.blend || 'normal') !== 'normal';
 
@@ -27,6 +28,7 @@ function modMenu(n, one, anchor) {
   const item = (label, fn, off, ic) => el('button', { type: 'button', role: 'menuitem', disabled: !!off, onclick: () => { closePops(); fn(); } }, modIco(ic), el('span', {}, label));
   const head = t => el('p', { class: 'menu-titre' }, t);
   const box = el('div', { class: 'pop menu-effets menu-modifs', role: 'menu', 'aria-label': 'Ajouter un modificateur' },
+    [head('Objet'), item('Nouveau symbole', createSymbol, n.type === 'symbol', 'symbol'), (doc.symbols || []).filter(d => usable('symbol', d)).map(d => item(`Placer « ${d.name} »`, () => placeSymbol(d.id), false, 'symbol'))],
     vec && [head('Tracé'), Object.entries(LPE).map(([k, d]) => item(d.name, () => edit('Ajouter : ' + d.name, q => { q.lpe = [...(q.lpe || []), { type: k, on: true, ...clone(d.d) }]; }, q => q.id === n.id), false, k))],
     path && [head('Forme'), item('Contraintes', () => edit('Ajouter : Contraintes', q => { q.consMod = true; }, q => q.id === n.id), n.cons?.length || n.consMod, 'cons')],
     [head('Aspect'), item('Opacité et fusion', () => edit('Ajouter : Aspect', q => { q.asp = true; }), aspOn(n), 'asp')],
@@ -35,7 +37,7 @@ function modMenu(n, one, anchor) {
 }
 
 // Une carte : en-tête (plier, nom, actions) puis réglages
-function modCard(key, name, ic, { off, eye, up, down, apply, applyOff, dup, remove }, body) {
+function modCard(key, name, ic, { off, eye, up, down, apply, applyOff, dup, remove }, ...body) {
   const folded = modFold.has(key);
   return el('div', { class: 'modif' + (off ? ' eteint' : '') },
     el('div', { class: 'modif-tete' },
@@ -51,6 +53,10 @@ function modCard(key, name, ic, { off, eye, up, down, apply, applyOff, dup, remo
 
 function modPanel(n, one) {
   const cards = [], id = n.id, me = q => q.id === id;
+  // Symbole : la copie suit son maître ; Valider la détache en objets normaux
+  if (one && n.type === 'symbol') cards.push(modCard(`${id}:sym`, `Symbole « ${symDef(n.ref)?.name || '?'} »`, 'symbol', {
+    remove: detachSymbol, apply: detachSymbol,
+  }, symbolBody(n), symDef(n.ref) && el('button', { type: 'button', class: 'btn', style: 'margin-top:6px', title: 'Les autres copies deviennent des groupes', onclick: () => { deleteSymbol(n.ref); commit('Supprimer un symbole'); toast('Symbole supprimé. Ses copies sont devenues des groupes.'); } }, 'Supprimer le symbole')));
   // Effets de tracé
   if (one && VEC(n)) (n.lpe || []).forEach((e, i) => {
     const d = LPE[e.type]; if (!d) return; const L = n.lpe, ch = (label, fn) => edit(label, q => { q.lpe = clone(q.lpe || []); fn(q.lpe); }, me), set = o => ch(d.name, l => Object.assign(l[i], o));

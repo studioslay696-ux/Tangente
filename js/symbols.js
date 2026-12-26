@@ -225,9 +225,8 @@ function defRow(kind, d) {
     ib('minus', `Supprimer ${d.name}`, () => { leaveEditOf(d.id); kind === 'symbol' ? deleteSymbol(d.id) : deletePattern(d.id); commit(kind === 'symbol' ? 'Supprimer un symbole' : 'Supprimer un motif'); if (uses) toast(kind === 'symbol' ? 'Symbole supprimé. Ses instances sont devenues des groupes.' : 'Motif supprimé. Les objets ont pris sa couleur principale.'); }));
 }
 function defPanels() {
-  const s = doc.symbols || [], p = doc.patterns || [];
-  return [bloc('Symboles', ib('plus', 'Créer un symbole avec la sélection', createSymbol), s.length ? s.map(d => defRow('symbol', d)) : el('p', { class: 'vide' }, 'Sélectionne des objets, puis Objet, Créer un symbole. Le modifier met à jour toutes ses copies.')),
-    bloc('Motifs', ib('plus', 'Dessiner un nouveau motif', createPattern), p.length ? p.map(d => defRow('pattern', d)) : el('p', { class: 'vide' }, 'Dessine une tuile avec le bouton +, ou choisis Motif dans la couleur d’un objet.'))];
+  const p = doc.patterns || [];
+  return [bloc('Motifs', ib('plus', 'Dessiner un nouveau motif', createPattern), p.length ? p.map(d => defRow('pattern', d)) : el('p', { class: 'vide' }, 'Dessine une tuile avec le bouton +, ou choisis Motif dans la couleur d’un objet.'))];
 }
 const LAYOUTS = [['grid', 'Grille'], ['brick', 'Brique, lignes décalées'], ['column', 'Brique, colonnes décalées'], ['hex', 'Hexagone']];
 function editPanel() { // à la place des plans de travail pendant la modification
@@ -242,14 +241,14 @@ function colorSlots(ns) {
   const m = new Map(), add = (c, k) => { if (c) { if (!m.has(c)) m.set(c, []); m.get(c).push(k); } };
   eachNode(n => { for (const k of ['fills', 'strokes', 'fx']) n[k]?.forEach((p, i) => { const s = `${okey(n)}.${k}.${i}`; if (isGrad(p)) p.stops.forEach((q, j) => add(q.c, `${s}.${j}`)); else if (k === 'fx' ? p.color : p.type === 'solid') add(p.color, s); }); }, ns.flatMap(function vis(n) { return n.hidden ? [] : [n.type === 'bool' ? { ...n, children: [] } : n.children ? { ...n, children: n.children.flatMap(vis) } : n]; })); return m;
 }
-function symbolPanel(n) {
-  const d = symDef(n.ref); if (!d) return bloc('Symbole introuvable', null, el('p', { class: 'vide' }, 'Le maître de cette instance n’existe plus.'));
+function symbolBody(n) { // contenu de la carte « Symbole » des modificateurs
+  const d = symDef(n.ref); if (!d) return el('p', { class: 'vide' }, 'Le maître de cette instance n’existe plus.');
   const ns = symNodes(n.ref, n.var), texts = []; eachNode(q => { if (q.type === 'text' && !q.hidden) texts.push(q); }, ns); const o = n.over || {}, set = (k, fn) => edit(k === 't' ? 'Texte de l’instance' : k === 'h' ? 'Calques de l’instance' : 'Couleur de l’instance', q => { q.over = { ...q.over, [k]: { ...q.over?.[k] } }; fn(q.over[k]); }, q => q.id === n.id), own = Object.keys(o.t || {}).length + Object.keys(o.c || {}).length + Object.keys(o.h || {}).length, cs = [...colorSlots(ns)];
-  return bloc(`Symbole « ${d.name} »`, own > 0 && ib('undo', 'Revenir au symbole d’origine', () => edit('Revenir au symbole d’origine', q => { q.over = {}; }, q => q.id === n.id)), el('div', { class: 'grille' },
-    ...instanceVariants(n, set), el('button', { class: 'btn', onclick: () => enterEdit('symbol', n.ref, n.var) }, 'Modifier'), el('button', { class: 'btn', onclick: detachSymbol }, 'Détacher'),
+  return el('div', { class: 'grille' },
+    ...instanceVariants(n, set), el('button', { class: 'btn', onclick: () => enterEdit('symbol', n.ref, n.var) }, 'Modifier le symbole'), own > 0 ? el('button', { class: 'btn', onclick: () => edit('Revenir au symbole d’origine', q => { q.over = {}; }, q => q.id === n.id) }, 'Revenir à l’origine') : el('span'),
     doc.symbols.length > 1 && el('div', { class: 'large' }, pick('Remplacer par', n.ref, doc.symbols.filter(s => s.id === n.ref || usable('symbol', s)).map(s => [s.id, s.name]), v => edit('Remplacer le symbole', q => { const a = bounds(q); q.ref = v; q.name = symDef(v).name; q.over = {}; delete q.var; const b = bounds(q); transform(q, mTrans(a.x + a.w / 2 - b.x - b.w / 2, a.y + a.h / 2 - b.y - b.h / 2)); }, q => q.id === n.id))),
     texts.map(t => { const k = okey(t); return el('label', { class: 'large surcharge' }, el('span', {}, t.name), el('textarea', { class: 'texte', rows: Math.min(4, (o.t?.[k] ?? t.text).split('\n').length), 'aria-label': `Texte : ${t.name}`, 'data-k': 'ov' + k, value: o.t?.[k] ?? t.text, onchange: e => set('t', z => { if (e.target.value === t.text) delete z[k]; else z[k] = e.target.value; }) })); }),
-    cs.length > 0 && el('div', { class: 'large' }, el('p', { class: 'vide', style: 'margin-bottom:5px' }, 'Couleurs de cette copie'), el('div', { class: 'nuances' }, cs.map(([c, ks]) => { const cur = o.c?.[ks[0]] || c; return chip({ type: 'solid', color: cur, opacity: 1 }, `Changer ${col(cur)} dans cette copie`, a => { const px = { color: col(cur) }; openPicker(a, { list: () => nodeOf(n.id) ? [px] : [], done: () => set('c', z => ks.forEach(k => { z[k] = px.color; })), none: null }); }); })))));
+    cs.length > 0 && el('div', { class: 'large' }, el('p', { class: 'vide', style: 'margin-bottom:5px' }, 'Couleurs de cette copie'), el('div', { class: 'nuances' }, cs.map(([c, ks]) => { const cur = o.c?.[ks[0]] || c; return chip({ type: 'solid', color: cur, opacity: 1 }, `Changer ${col(cur)} dans cette copie`, a => { const px = { color: col(cur) }; openPicker(a, { list: () => nodeOf(n.id) ? [px] : [], done: () => set('c', z => ks.forEach(k => { z[k] = px.color; })), none: null }); }); }))));
 }
 // Partie « Motif » du sélecteur de couleur
 function patternPicker({ list, apply, draw }) {

@@ -276,7 +276,6 @@ function renderInspector() {
     }
     if (one && n.type === 'shape' && n.kind !== 'ellipse') o.push(bloc('Forme dynamique', null, el('div', { class: 'grille' }, num('Arrondi', n.r, v => edit('Arrondir', q => { q.r = v; }), { min: 0, key: 'sr' }), n.kind !== 'rect' && num(n.kind === 'star' ? 'Branches' : 'Côtés', n.sides, v => edit('Côtés', q => { q.sides = Math.round(v); }), { min: 3, max: 60 }), n.kind === 'star' && num('Intérieur', n.inner * 100, v => edit('Rayon intérieur', q => { q.inner = v / 100; }), { min: 1, max: 100, unit: ' %' }))));
     if (one && n.type === 'bool') o.push(bloc('Booléen vivant', null, el('div', { class: 'rangee' }, Object.entries(BOOL_NAMES).map(([k, l]) => ib(k, l, () => boolean(k), { on: n.op === k })), el('button', { class: 'btn', style: 'margin-left:8px', onclick: flatten }, 'Aplatir'))));
-    if (one && n.type === 'symbol') o.push(symbolPanel(n));
     if (one && n.rep) o.push(repPanel(n));
     if (one && n.type === 'text') o.push(textPanel(n));
     if (one && n.type === 'path' && n.subs.length > 1) o.push(bloc('Trous', null, pick('Règle de remplissage', n.rule, [['nonzero', 'Selon le sens du tracé'], ['evenodd', 'Un sur deux']], v => edit('Règle de remplissage', q => { q.rule = v; }))));
