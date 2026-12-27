@@ -141,9 +141,13 @@ function setFont(ctx, n) {
 }
 // Texte riche : n.spans = [{ a, b, font?, size?, weight?, italic?, color? }], des plages de lettres (a inclus, b exclu)
 // qui changent le style de base du texte. Le dernier réglage posé sur une lettre l'emporte.
-const SPAN_KEYS = ['font', 'size', 'weight', 'italic', 'color', 'rise', 'rot', 'sx'];
+const LX_KEYS = ['wave', 'waveLen', 'rpos', 'rrot', 'rsize', 'seed', 'growA', 'growB', 'turnA', 'turnB'];
+const SPAN_KEYS = ['font', 'size', 'weight', 'italic', 'color', 'track', 'caps', 'rise', 'rot', 'sx', ...LX_KEYS];
 // Texte affiché (Majuscules) : même longueur que le texte écrit, sinon on garde le texte tel quel
-const dispText = n => { if (!n.caps) return n.text; const u = n.text.toLocaleUpperCase('fr'); return u.length === n.text.length ? u : n.text; };
+const dispText = n => {
+  if (!n.caps && !n.spans?.some(q => q.caps !== undefined)) return n.text;
+  return textRuns(n).map(r => { const s = n.text.slice(r.a, r.b); if (!(r.st?.caps ?? n.caps)) return s; const u = s.toLocaleUpperCase('fr'); return u.length === s.length ? u : s; }).join('');
+};
 const styleOf = (n, st) => st ? { ...n, ...st } : n;
 function textRuns(n) {
   const L = n.text.length; if (!n.spans?.length) return [{ a: 0, b: L, st: null }];
@@ -201,20 +205,22 @@ const LX0 = { wave: 0, waveLen: 8, rpos: 0, rrot: 0, rsize: 0, seed: 1, growA: 1
 const lxOf = n => ({ ...LX0, ...n.lx });
 const lxHash = (i, k, s) => { let h = Math.imul(i + 1, 2654435761) ^ Math.imul(k + 7, 40503) ^ Math.imul(s | 0, 2246822519); h = Math.imul(h ^ (h >>> 15), 2246822519); h ^= h >>> 13; return (h >>> 0) / 4294967296; };
 function letterFx(n) {
-  if (n.noFx || n.onPath) return false; const l = lxOf(n);
-  if (l.wave || l.rpos || l.rrot || l.rsize || l.growA !== 100 || l.growB !== 100 || l.turnA || l.turnB || n.rise || n.rot || (n.sx ?? 100) !== 100) return true;
-  return !!n.spans?.some(q => q.rise || q.rot || (q.sx ?? 100) !== 100);
+  if (n.noFx || n.onPath) return false;
+  const on = l => l.wave || l.rpos || l.rrot || l.rsize || (l.growA ?? 100) !== 100 || (l.growB ?? 100) !== 100 || l.turnA || l.turnB || l.rise || l.rot || (l.sx ?? 100) !== 100;
+  return !!(on({ ...n.lx, rise: n.rise, rot: n.rot, sx: n.sx }) || n.spans?.some(on));
 }
 // Chaque lettre avec sa matrice (coordonnées du texte) : { c, adv, st, M }
 function letterGlyphs(n, lines = textLines(n)) {
   const L = lxOf(n), seg = new Intl.Segmenter('fr', { granularity: 'grapheme' }), all = [];
   lines.forEach(l => l.segs.forEach(sg => { const st = styleOf(n, sg.st); setFont(mctx, st); let s = ''; for (const { segment: c } of seg.segment(sg.t)) { const a0 = mctx.measureText(s).width; s += c; all.push({ c, l, st, sg: sg.st, adv: mctx.measureText(s).width - a0 }); } }));
-  const N = all.length, W = new Map();
+  // les lettres choisies ont leurs propres réglages : la vague et la progression se comptent dans chaque groupe
+  const W = new Map(), cnt = new Map();
+  all.forEach(g => { g.L = { ...L }; if (g.sg) for (const k of LX_KEYS) if (g.sg[k] !== undefined) g.L[k] = g.sg[k]; g.key = JSON.stringify(g.L); g.j = cnt.get(g.key) || 0; cnt.set(g.key, g.j + 1); });
   all.forEach((g, i) => {
-    const t = N > 1 ? i / (N - 1) : 0, h = k => lxHash(i, k, L.seed);
+    const L = g.L, N = cnt.get(g.key), t = N > 1 ? g.j / (N - 1) : 0, h = k => lxHash(i, k, L.seed);
     g.s = Math.max(.01, (L.growA + (L.growB - L.growA) * t) / 100 * (1 + L.rsize / 100 * (h(4) - .5) * 2)); g.sx = (g.st.sx ?? 100) / 100;
     g.rot = (g.st.rot || 0) + L.turnA + (L.turnB - L.turnA) * t + L.rrot * (h(3) - .5) * 2;
-    g.dy = -(g.st.rise || 0) - L.wave * Math.sin(2 * Math.PI * i / Math.max(1, L.waveLen)) + L.rpos * (h(1) - .5) * 2; g.dx = L.rpos * (h(2) - .5) * 2;
+    g.dy = -(g.st.rise || 0) - L.wave * Math.sin(2 * Math.PI * g.j / Math.max(1, L.waveLen)) + L.rpos * (h(1) - .5) * 2; g.dx = L.rpos * (h(2) - .5) * 2;
     g.w = g.adv * g.s * g.sx; W.set(g.l, (W.get(g.l) || 0) + g.w);
   });
   const X = new Map();

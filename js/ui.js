@@ -316,14 +316,16 @@ function paintPanel(key, title, ns) {
 let lxOpen = false;
 function lettersPanel(n, e) {
   if (n.onPath) return null;
-  const L = lxOf(n), lx = (k, l = 'Lettre par lettre') => v => edit(l, q => { q.lx = { ...q.lx, [k]: v }; }, q => q.type === 'text');
+  const cur = S.editing === n.id && spanStyleAt(), L = { ...lxOf(n) }, sel = cur || n; if (cur) for (const k of LX_KEYS) if (cur[k] !== undefined) L[k] = cur[k];
+  // des lettres choisies en écrivant : seules elles changent ; sinon tout le texte
+  const lx = (k, l = 'Lettre par lettre') => v => { if (spanEdit({ [k]: v }, l)) return; edit(l, q => { q.lx = { ...q.lx, [k]: v }; if (q.spans) { q.spans.forEach(z => delete z[k]); cleanSpans(q); } }, q => q.type === 'text'); };
   const d = el('details', { class: 'large lettres', open: lxOpen }, el('summary', {}, 'Lettre par lettre'),
     el('div', { class: 'grille' },
-      el('label', { class: 'case large' }, el('input', { type: 'checkbox', checked: !!n.caps, onchange: q => edit('Majuscules', z => { z.caps = q.target.checked; }, z => z.type === 'text') }), 'Majuscules'),
-      el('p', { class: 'vide large', style: 'margin:4px 0 0' }, S.editing === n.id ? 'Lettres choisies :' : 'Toutes les lettres (ou seulement celles choisies en écrivant) :'),
-      num('Décalage', n.rise || 0, e('rise', 'Décalage vertical'), { unit: ' px', key: 'lxr', title: 'Monte (+) ou descend (−) les lettres' }),
-      num('Rotation', n.rot || 0, e('rot', 'Rotation des lettres'), { unit: '°', key: 'lxo', title: 'Chaque lettre tourne sur elle-même' }),
-      num('Largeur', n.sx ?? 100, e('sx', 'Largeur des lettres'), { min: 5, max: 500, unit: ' %', key: 'lxw' }), el('span'),
+      el('label', { class: 'case large' }, el('input', { type: 'checkbox', checked: !!sel.caps, onchange: q => e('caps', 'Majuscules')(q.target.checked) }), 'Majuscules'),
+      el('p', { class: 'vide large', style: 'margin:4px 0 0' }, cur ? 'Seulement les lettres choisies.' : S.editing === n.id ? 'Tout le texte (choisis des lettres pour ne changer qu’elles).' : 'Tout le texte (ou seulement des lettres choisies en écrivant).'),
+      num('Décalage', sel.rise || 0, e('rise', 'Décalage vertical'), { unit: ' px', key: 'lxr', title: 'Monte (+) ou descend (−) les lettres' }),
+      num('Rotation', sel.rot || 0, e('rot', 'Rotation des lettres'), { unit: '°', key: 'lxo', title: 'Chaque lettre tourne sur elle-même' }),
+      num('Largeur', sel.sx ?? 100, e('sx', 'Largeur des lettres'), { min: 5, max: 500, unit: ' %', key: 'lxw' }), el('span'),
       el('p', { class: 'vide large', style: 'margin:4px 0 0' }, 'Vague'),
       num('Hauteur', L.wave, lx('wave'), { unit: ' px', key: 'lxv' }), num('Longueur', L.waveLen, lx('waveLen'), { min: 1, max: 200, unit: ' lettres', key: 'lxl' }),
       el('p', { class: 'vide large', style: 'margin:4px 0 0' }, 'Désordre'),
@@ -332,7 +334,7 @@ function lettersPanel(n, e) {
       el('p', { class: 'vide large', style: 'margin:4px 0 0' }, 'Du début à la fin'),
       num('Taille début', L.growA, lx('growA'), { min: 1, max: 1000, unit: ' %', key: 'lxga' }), num('Taille fin', L.growB, lx('growB'), { min: 1, max: 1000, unit: ' %', key: 'lxgb' }),
       num('Rotation début', L.turnA, lx('turnA'), { unit: '°', key: 'lxta' }), num('Rotation fin', L.turnB, lx('turnB'), { unit: '°', key: 'lxtb' }),
-      el('button', { type: 'button', class: 'btn large', onclick: () => edit('Lettres à plat', q => { delete q.lx; delete q.rise; delete q.rot; delete q.sx; delete q.caps; if (q.spans) { q.spans.forEach(z => { delete z.rise; delete z.rot; delete z.sx; }); cleanSpans(q); } }, q => q.type === 'text') }, 'Remettre les lettres à plat')));
+      el('button', { type: 'button', class: 'btn large', onclick: () => spanEdit({ caps: false, rise: 0, rot: 0, sx: 100, ...LX0, seed: L.seed }, 'Lettres à plat') || edit('Lettres à plat', q => { delete q.lx; delete q.rise; delete q.rot; delete q.sx; delete q.caps; if (q.spans) { q.spans.forEach(z => { for (const k of ['caps', 'rise', 'rot', 'sx', ...LX_KEYS]) delete z[k]; }); cleanSpans(q); } }, q => q.type === 'text') }, 'Remettre les lettres à plat')));
   d.addEventListener('toggle', () => { lxOpen = d.open; });
   return d;
 }

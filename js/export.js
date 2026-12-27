@@ -56,7 +56,7 @@ function svgOf(b, bg = true) {
     if (n.type === 'pixel') { const cv = bitmaps.get(n.bmp)?.canvas; return cv ? wrap(n, `<image width="${f(n.w)}" height="${f(n.h)}" preserveAspectRatio="none" transform="${mat(n.m)}" href="${cv.toDataURL()}"/>`) : ''; }
     if (n.type === 'text') {
       usedFonts.add(n.font); (n.spans || []).forEach(q => q.font && usedFonts.add(q.font));
-      const spanA = (st, fill) => st ? `${st.font ? ` font-family="${esc(st.font)}"` : ''}${st.size ? ` font-size="${f(st.size)}"` : ''}${st.weight ? ` font-weight="${st.weight}"` : ''}${st.italic !== undefined ? ` font-style="${st.italic ? 'italic' : 'normal'}"` : ''}${fill && st.color ? ` fill="${st.color}"` : ''}` : '';
+      const spanA = (st, fill) => st ? `${st.track !== undefined ? ` letter-spacing="${f(st.track / 1000 * (st.size || n.size))}"` : ''}${st.font ? ` font-family="${esc(st.font)}"` : ''}${st.size ? ` font-size="${f(st.size)}"` : ''}${st.weight ? ` font-weight="${st.weight}"` : ''}${st.italic !== undefined ? ` font-style="${st.italic ? 'italic' : 'normal'}"` : ''}${fill && st.color ? ` fill="${st.color}"` : ''}` : '';
       const lineSvg = (l, fill) => l.segs.length === 1 && !l.segs[0].st ? esc(l.t) : l.segs.map(g => g.st ? `<tspan${spanA(g.st, fill)}>${esc(g.t)}</tspan>` : esc(g.t)).join('');
       const T = `font-family="${esc(n.font)}" font-size="${f(n.size)}" font-weight="${n.weight}"${n.italic ? ' font-style="italic"' : ''}${n.track ? ` letter-spacing="${f(n.track / 1000 * n.size)}"` : ''}`, g = n.onPath && glyphsOnPath(n);
       const lg = !g && letterFx(n) && letterGlyphs(n);

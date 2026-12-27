@@ -672,7 +672,7 @@ tools.text = {
 let endEdit = null;
 // Écriture d'un texte : une zone de texte riche posée sur le dessin. On peut y choisir des lettres et changer
 // leur police, taille, graisse, italique ou couleur depuis le panneau (le texte reste ouvert pendant ce temps).
-const spanCss = (n, st) => { const q = styleOf(n, st); return `font:${fontOf(q)};letter-spacing:${q.track / 1000 * q.size}px;${st?.color ? `color:${st.color};` : ''}`; };
+const spanCss = (n, st) => { const q = styleOf(n, st); return `font:${fontOf(q)};letter-spacing:${q.track / 1000 * q.size}px;${st?.color ? `color:${st.color};` : ''}${st?.caps !== undefined ? `text-transform:${st.caps ? 'uppercase' : 'none'};` : ''}`; };
 function richOffset(root, node, off) { // position dans le texte d'un point de la zone (nœud DOM + décalage)
   let n = 0; const w = document.createTreeWalker(root, NodeFilter.SHOW_TEXT | NodeFilter.SHOW_ELEMENT);
   if (node === root) { for (let i = 0; i < off && i < root.childNodes.length; i++) n += richText(root.childNodes[i]).length; return n; }
@@ -712,6 +712,8 @@ function editText(n, fresh = false) {
     const t = nodeOf(id); if (!t) return;
     const r = ta.read(), c = { ...t, text: r.text || ' ', spans: r.spans, onPath: null, noFx: true }, // en écriture : les lettres à plat
       lines = textLines(c), b = textBox(c, lines);
+    // effets de lettres : on les voit en direct sur la toile, le texte en écriture passe en transparence par-dessus
+    const live = { ...t, text: r.text || ' ', spans: r.spans }; S.editPreview = letterFx(live) ? live : null; ta.classList.toggle('lettres-vives', !!S.editPreview);
     const first = styleOf(t, textRuns(c).find(q => q.b > q.a)?.st); setFont(mctx, { ...t, size: lines[0]?.top || t.size, font: first.font, weight: first.weight, italic: first.italic }); const m = mctx.measureText('x'), S0 = lines[0]?.top || t.size;
     const asc = m.fontBoundingBoxAscent, top = -((t.lh * S0 - asc - m.fontBoundingBoxDescent) / 2 + asc);
     let M = t.m; if (t.onPath) { const q = textBounds(t); M = q ? mTrans(q.x + q.w / 2 - b.x - b.w / 2, q.y + q.h / 2) : M; }
@@ -727,7 +729,7 @@ function editText(n, fresh = false) {
   let cleanup = () => {};
   const done = () => {
     if (endEdit !== done) return;
-    cleanup(); endEdit = null; S.editing = null; const r = ta.read(); ta.remove();
+    cleanup(); endEdit = null; S.editing = null; S.editPreview = null; const r = ta.read(); ta.remove();
     const q = locate(id); if (!q) { refresh(); return; }
     if (!r.text.trim()) { q.list.splice(q.i, 1); S.sel.delete(id); fresh ? refresh() : commit('Supprimer'); return; }
     const was = { text: q.node.text, spans: JSON.stringify(q.node.spans || null) }; // les réglages de lettres sont déjà dans l'historique
@@ -739,10 +741,10 @@ function editText(n, fresh = false) {
   let inPanel = false;
   const downAt = e => { inPanel = !!e.target.closest?.('#cote, .pop, dialog'); };
   addEventListener('pointerdown', downAt, true);
-  const selWatch = () => { const s = getSelection(); if (document.activeElement !== ta || ta.quiet || !s.rangeCount || !ta.contains(s.anchorNode)) return; /* réglage depuis le panneau : la sélection mémorisée ne bouge pas */ const r = s.getRangeAt(0); ta.selA = richOffset(ta, r.startContainer, r.startOffset); ta.selB = richOffset(ta, r.endContainer, r.endOffset); };
+  const selWatch = () => { const s = getSelection(); if (document.activeElement !== ta || ta.quiet || !s.rangeCount || !ta.contains(s.anchorNode)) return; /* réglage depuis le panneau : la sélection mémorisée ne bouge pas */ const r = s.getRangeAt(0); const a0 = ta.selA, b0 = ta.selB; ta.selA = richOffset(ta, r.startContainer, r.startOffset); ta.selB = richOffset(ta, r.endContainer, r.endOffset);  if (ta.selA !== a0 || ta.selB !== b0) refresh(); /* le panneau montre les réglages des lettres choisies */ };
   document.addEventListener('selectionchange', selWatch);
   cleanup = () => { removeEventListener('pointerdown', downAt, true); document.removeEventListener('selectionchange', selWatch); };
-  ta.addEventListener('input', () => { place(); });
+  ta.addEventListener('input', () => { place(); refresh({ ui: false }); });
   ta.addEventListener('blur', () => setTimeout(() => { if (endEdit !== done) return; const a = document.activeElement; if (a === ta || inPanel || a?.closest?.('#cote, .pop, dialog')) return; done(); }, 0));
   ta.addEventListener('paste', e => { e.preventDefault(); e.stopPropagation(); const t = e.clipboardData?.getData('text/plain') || ''; document.execCommand('insertText', false, t); });
   ta.addEventListener('keydown', e => {

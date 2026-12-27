@@ -102,7 +102,8 @@ function maskOut(x, m, k) {
   x.transform(...m.m); x.drawImage(c, 0, 0, m.w, m.h); x.restore();
 }
 function drawNode(ctx, n, k) {
-  if (n.hidden || S.editing === n.id) return;
+  if (n.hidden) return;
+  if (S.editing === n.id) { if (S.editPreview?.id !== n.id) return; n = S.editPreview; } // aperçu des effets de lettres pendant l'écriture
   const masked = n.mask && n.mask.on !== false;
   if (n.type === 'adjust') { // agit sur tout ce qui est dessous
     const f = adjCss(n.adj);
