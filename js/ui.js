@@ -312,6 +312,30 @@ function paintPanel(key, title, ns) {
       return el('div', { class: 'contour' }, row, el('div', { class: 'grille' }, num('Épaisseur', p.width, v => ed(i, q => { q.width = v; }, 'Épaisseur'), { min: 0, max: 1000, step: .5, key: 'ew' + i }), pick('Position du contour', p.align, [['center', 'Centré'], ['inner', 'Intérieur'], ['outer', 'Extérieur']], v => ed(i, q => { q.align = v; }, 'Position du contour')), tri('cap', [['butt', 'flat', 'Extrémité plate'], ['round', 'caprond', 'Extrémité ronde'], ['square', 'capcar', 'Extrémité carrée']]), tri('join', [['miter', 'jm', 'Angle pointu'], ['round', 'jr', 'Angle rond'], ['bevel', 'jb', 'Angle biseauté']]), num('Tiret', p.dash?.[0] || 0, v => ed(i, q => { q.dash = v ? [v, q.dash?.[1] ?? v] : []; }, 'Pointillés'), { min: 0, key: 'da' + i }), num('Espace', p.dash?.[1] || 0, v => ed(i, q => { q.dash = [q.dash?.[0] || v, v]; }, 'Pointillés'), { min: 0, key: 'db' + i }), ...headsUI(p, ed, i, ns.some(n => VEC(n) && geom(n).some(q => !q.closed))), ns.some(VEC) && el('div', { class: 'large' }, brushButton(p, () => G()[0]?.strokes[i], (fn, l) => ed(i, fn, l))), ns.some(VEC) && el('div', { class: 'large' }, profileButton(p, () => G()[0]?.strokes[i], (fn, l) => ed(i, fn, l)))));
     }) : el('p', { class: 'vide' }, st ? 'Aucun contour' : 'Aucun remplissage'));
 }
+// Lettre par lettre : un volet repliable du bloc Texte
+let lxOpen = false;
+function lettersPanel(n, e) {
+  if (n.onPath) return null;
+  const L = lxOf(n), lx = (k, l = 'Lettre par lettre') => v => edit(l, q => { q.lx = { ...q.lx, [k]: v }; }, q => q.type === 'text');
+  const d = el('details', { class: 'large lettres', open: lxOpen }, el('summary', {}, 'Lettre par lettre'),
+    el('div', { class: 'grille' },
+      el('label', { class: 'case large' }, el('input', { type: 'checkbox', checked: !!n.caps, onchange: q => edit('Majuscules', z => { z.caps = q.target.checked; }, z => z.type === 'text') }), 'Majuscules'),
+      el('p', { class: 'vide large', style: 'margin:4px 0 0' }, S.editing === n.id ? 'Lettres choisies :' : 'Toutes les lettres (ou seulement celles choisies en écrivant) :'),
+      num('Décalage', n.rise || 0, e('rise', 'Décalage vertical'), { unit: ' px', key: 'lxr', title: 'Monte (+) ou descend (−) les lettres' }),
+      num('Rotation', n.rot || 0, e('rot', 'Rotation des lettres'), { unit: '°', key: 'lxo', title: 'Chaque lettre tourne sur elle-même' }),
+      num('Largeur', n.sx ?? 100, e('sx', 'Largeur des lettres'), { min: 5, max: 500, unit: ' %', key: 'lxw' }), el('span'),
+      el('p', { class: 'vide large', style: 'margin:4px 0 0' }, 'Vague'),
+      num('Hauteur', L.wave, lx('wave'), { unit: ' px', key: 'lxv' }), num('Longueur', L.waveLen, lx('waveLen'), { min: 1, max: 200, unit: ' lettres', key: 'lxl' }),
+      el('p', { class: 'vide large', style: 'margin:4px 0 0' }, 'Désordre'),
+      num('Position', L.rpos, lx('rpos'), { min: 0, max: 2000, unit: ' px', key: 'lxp' }), num('Rotation', L.rrot, lx('rrot'), { min: 0, max: 180, unit: '°', key: 'lxt' }),
+      num('Taille', L.rsize, lx('rsize'), { min: 0, max: 95, unit: ' %', key: 'lxs' }), el('button', { type: 'button', class: 'btn', onclick: () => lx('seed', 'Autre tirage')(L.seed + 1) }, 'Autre tirage'),
+      el('p', { class: 'vide large', style: 'margin:4px 0 0' }, 'Du début à la fin'),
+      num('Taille début', L.growA, lx('growA'), { min: 1, max: 1000, unit: ' %', key: 'lxga' }), num('Taille fin', L.growB, lx('growB'), { min: 1, max: 1000, unit: ' %', key: 'lxgb' }),
+      num('Rotation début', L.turnA, lx('turnA'), { unit: '°', key: 'lxta' }), num('Rotation fin', L.turnB, lx('turnB'), { unit: '°', key: 'lxtb' }),
+      el('button', { type: 'button', class: 'btn large', onclick: () => edit('Lettres à plat', q => { delete q.lx; delete q.rise; delete q.rot; delete q.sx; delete q.caps; if (q.spans) { q.spans.forEach(z => { delete z.rise; delete z.rot; delete z.sx; }); cleanSpans(q); } }, q => q.type === 'text') }, 'Remettre les lettres à plat')));
+  d.addEventListener('toggle', () => { lxOpen = d.open; });
+  return d;
+}
 function textPanel(n) {
   // pendant l'écriture, avec des lettres choisies : le réglage ne touche qu'elles ; sinon, tout le texte (et on oublie ce réglage sur les morceaux)
   const e = (k, l) => v => { if (SPAN_KEYS.includes(k) && spanEdit({ [k]: v }, l)) return; edit(l, q => { q[k] = v; if (SPAN_KEYS.includes(k) && q.spans) { q.spans.forEach(z => delete z[k]); cleanSpans(q); } }, q => q.type === 'text'); };
@@ -320,6 +344,7 @@ function textPanel(n) {
   return bloc('Texte', null, editing && el('p', { class: 'vide', style: 'margin:0 0 8px' }, 'Choisis des lettres dans le texte : police, corps, graisse, italique et couleur ne changeront qu’elles.'), el('div', { class: 'grille' }, el('div', { class: 'large' }, fontButton(n, e('font', 'Police'))), selColor,
     num('Corps', n.size, e('size', 'Corps'), { min: 1, max: 5000 }), pick('Graisse', n.weight, [[300, 'Maigre'], [400, 'Normal'], [500, 'Moyen'], [600, 'Demi-gras'], [700, 'Gras'], [800, 'Extra-gras'], [900, 'Noir']], v => e('weight', 'Graisse')(+v)), num('Interligne', n.lh, e('lh', 'Interligne'), { min: .5, max: 5, step: .05 }), num('Approche', n.track, e('track', 'Approche'), { min: -300, max: 2000, step: 5 }),
     el('div', { class: 'rangee' }, [['left', 'tl', 'Aligner à gauche'], ['center', 'tc', 'Centrer'], ['right', 'tr', 'Aligner à droite']].map(([v, i, l]) => ib(i, l, () => setTextAlign(v), { on: n.align === v }))), el('label', { class: 'case' }, el('input', { type: 'checkbox', checked: n.italic, onchange: q => e('italic', 'Italique')(q.target.checked) }), 'Italique'),
+    lettersPanel(n, e),
     n.onPath && [num('Départ', n.po || 0, e('po', 'Départ sur le tracé'), { unit: ' %', min: -100, max: 200 }), el('label', { class: 'case' }, el('input', { type: 'checkbox', checked: !!n.flip, onchange: q => e('flip', 'Retourner')(q.target.checked) }), 'Retourner'), el('button', { class: 'btn large', onclick: textOnPath }, 'Détacher du tracé')], n.bw && !n.onPath && el('button', { class: 'btn large', onclick: () => e('bw', 'Ligne libre')(null) }, 'Convertir en ligne libre'), el('button', { class: 'btn large', onclick: () => editText(nodeOf(n.id)) }, 'Modifier le texte'), el('button', { class: 'btn large', onclick: () => outlineText(false) }, 'Convertir en tracés')));
 }
 function repPanel(n) {

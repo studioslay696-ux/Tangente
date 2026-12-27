@@ -68,9 +68,10 @@ function drawGeom(ctx, n, subs) {
   }
 }
 function drawText(ctx, n) {
-  const glyphs = n.onPath && glyphsOnPath(n), lines = glyphs ? null : textLines(n);
+  const glyphs = n.onPath && glyphsOnPath(n), lines = glyphs ? null : textLines(n), lg = !glyphs && letterFx(n) && letterGlyphs(n, lines);
   const run = fn => {
     if (glyphs) for (const g of glyphs) { ctx.save(); ctx.transform(...g.m); fn(g.c, -g.w / 2, 0, g.m); ctx.restore(); }
+    else if (lg) for (const g of lg) { ctx.save(); ctx.transform(...n.m); ctx.transform(...g.M); fn(g.c, -g.adv / 2, 0, mul(n.m, g.M), g.sg); ctx.restore(); } // lettre par lettre
     else { ctx.save(); ctx.transform(...n.m); lines.forEach(l => l.segs.forEach(g => fn(g.t, lineX(n, l) + g.x, l.y, n.m, g.st))); ctx.restore(); }
   };
   // texte riche : chaque morceau garde sa police et sa taille ; sa couleur remplace celle des remplissages

@@ -710,13 +710,14 @@ function editText(n, fresh = false) {
   ta.select = (a, b) => { const [n1, o1] = richPoint(ta, a), [n2, o2] = richPoint(ta, b), r = document.createRange(); r.setStart(n1, o1); r.setEnd(n2, o2); const sel = getSelection(); sel.removeAllRanges(); sel.addRange(r); };
   const place = () => {
     const t = nodeOf(id); if (!t) return;
-    const r = ta.read(), c = { ...t, text: r.text || ' ', spans: r.spans, onPath: null }, lines = textLines(c), b = textBox(c, lines);
+    const r = ta.read(), c = { ...t, text: r.text || ' ', spans: r.spans, onPath: null, noFx: true }, // en écriture : les lettres à plat
+      lines = textLines(c), b = textBox(c, lines);
     const first = styleOf(t, textRuns(c).find(q => q.b > q.a)?.st); setFont(mctx, { ...t, size: lines[0]?.top || t.size, font: first.font, weight: first.weight, italic: first.italic }); const m = mctx.measureText('x'), S0 = lines[0]?.top || t.size;
     const asc = m.fontBoundingBoxAscent, top = -((t.lh * S0 - asc - m.fontBoundingBoxDescent) / 2 + asc);
     let M = t.m; if (t.onPath) { const q = textBounds(t); M = q ? mTrans(q.x + q.w / 2 - b.x - b.w / 2, q.y + q.h / 2) : M; }
     const f = t.fills.find(isOn);
     Object.assign(ta.style, {
-      font: fontOf(t), lineHeight: t.lh, letterSpacing: t.track / 1000 * t.size + 'px', textAlign: t.align, whiteSpace: t.bw ? 'pre-wrap' : 'pre',
+      font: fontOf(t), textTransform: t.caps ? 'uppercase' : 'none', lineHeight: t.lh, letterSpacing: t.track / 1000 * t.size + 'px', textAlign: t.align, whiteSpace: t.bw ? 'pre-wrap' : 'pre',
       width: b.w + (t.bw ? 0 : S0) + 'px', minHeight: b.h + 'px', height: 'auto', color: paintHex(f),
       transform: `matrix(${mul([S.view.z, 0, 0, S.view.z, S.view.x, S.view.y], mul(M, mTrans(b.x - (t.bw ? 0 : t.align === 'center' ? S0 / 2 : t.align === 'right' ? S0 : 0), top))).join()})`,
     });

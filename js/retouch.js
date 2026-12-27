@@ -78,6 +78,7 @@ async function outlineText(keep) {
   for (const id of ids) {
     let n = nodeOf(id); const face = await realFace(n); n = nodeOf(id); if (!n) continue; const make = letterMaker(n, face), L = [], on = n.onPath && glyphsOnPath(n);
     if (on) for (const g of on) L.push([g.c, mul(g.m, mTrans(-g.w / 2, 0))]);
+    else if (letterFx(n)) for (const g of letterGlyphs(n)) L.push([g.c, mul(mul(n.m, g.M), mTrans(-g.adv / 2, 0)), g.sg]);
     else textLines(n).forEach(l => l.segs.forEach(sg => { const st = styleOf(n, sg.st); setFont(mctx, st); let s = ''; for (const { segment: c } of new Intl.Segmenter('fr', { granularity: 'grapheme' }).segment(sg.t)) { s += c; const a = mctx.measureText(s).width - mctx.measureText(c).width; /* tient compte du crénage */ L.push([c, mul(n.m, mTrans(lineX(n, l) + sg.x + a, l.y)), sg.st]); } }));
     const makers = new Map([['null', make]]); // texte riche : une forme de lettres par police et taille
     for (const [, , st] of L) { const k = JSON.stringify(st ?? null); if (!makers.has(k)) { const q = styleOf(n, st); makers.set(k, letterMaker(q, q.font === n.font ? face : await realFace(q))); } }

@@ -404,3 +404,6 @@ body.mode-planche #outils, body.mode-planche main, body.mode-planche #cote, body
 .pl-lier { right: -9px; top: 50%; width: 14px; height: 14px; margin-top: -7px; border-radius: 50%; background: var(--bleu-clair); box-shadow: 0 0 0 2px var(--champ); cursor: crosshair; }
 .pl-cadre { position: absolute; border: 1px solid var(--bleu-clair); background: color-mix(in srgb, var(--bleu-clair) 10%, transparent); pointer-events: none; }
 .pl-vide { position: absolute; left: 50%; top: 45%; transform: translate(-50%, -50%); max-width: 360px; text-align: center; color: var(--gris); line-height: 1.5; pointer-events: none; }
+.lettres { margin-top: 6px; border-top: 1px solid var(--trait); padding-top: 6px; }
+.lettres summary { cursor: pointer; font-weight: 600; padding: 4px 0; }
+.lettres .grille { margin-top: 6px; }

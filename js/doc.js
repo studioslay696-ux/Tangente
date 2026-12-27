@@ -141,7 +141,9 @@ function setFont(ctx, n) {
 }
 // Texte riche : n.spans = [{ a, b, font?, size?, weight?, italic?, color? }], des plages de lettres (a inclus, b exclu)
 // qui changent le style de base du texte. Le dernier réglage posé sur une lettre l'emporte.
-const SPAN_KEYS = ['font', 'size', 'weight', 'italic', 'color'];
+const SPAN_KEYS = ['font', 'size', 'weight', 'italic', 'color', 'rise', 'rot', 'sx'];
+// Texte affiché (Majuscules) : même longueur que le texte écrit, sinon on garde le texte tel quel
+const dispText = n => { if (!n.caps) return n.text; const u = n.text.toLocaleUpperCase('fr'); return u.length === n.text.length ? u : n.text; };
 const styleOf = (n, st) => st ? { ...n, ...st } : n;
 function textRuns(n) {
   const L = n.text.length; if (!n.spans?.length) return [{ a: 0, b: L, st: null }];
@@ -159,7 +161,7 @@ function textLines(n) {
   if (!n.spans?.length) { // texte d'un seul style (le cas courant)
     setFont(mctx, n);
     const out = [];
-    for (const raw of n.text.split('\n')) {
+    for (const raw of dispText(n).split('\n')) {
       if (!n.bw) { out.push(raw); continue; }
       let line = '';
       for (const word of raw.split(/(?<= )/)) {
@@ -169,7 +171,7 @@ function textLines(n) {
     }
     return out.map((t, i) => { const w = mctx.measureText(t).width; return { t, w, y: i * n.lh * n.size, top: n.size, segs: [{ t, x: 0, st: null }] }; });
   }
-  const runs = textRuns(n), T = n.text;
+  const runs = textRuns(n), T = dispText(n);
   const width = (a, b) => { let w = 0; for (const r of runs) { const x = Math.max(a, r.a), y = Math.min(b, r.b); if (x < y) { setFont(mctx, styleOf(n, r.st)); w += mctx.measureText(T.slice(x, y)).width; } } return w; };
   const trim = (a, b) => { while (b > a && T[b - 1] === ' ') b--; return b; };
   const L = []; let p = 0;
@@ -192,7 +194,39 @@ function textLines(n) {
     return { t: T.slice(a, b), w: x, y, top, segs };
   });
 }
+// ---------- Lettre par lettre ----------
+// n.lx : vague, désordre (position, rotation, taille), progression de taille et de rotation du début à la fin ;
+// rise (décalage vertical), rot (rotation) et sx (largeur %) se règlent aussi sur des lettres choisies (n.spans).
+const LX0 = { wave: 0, waveLen: 8, rpos: 0, rrot: 0, rsize: 0, seed: 1, growA: 100, growB: 100, turnA: 0, turnB: 0 };
+const lxOf = n => ({ ...LX0, ...n.lx });
+const lxHash = (i, k, s) => { let h = Math.imul(i + 1, 2654435761) ^ Math.imul(k + 7, 40503) ^ Math.imul(s | 0, 2246822519); h = Math.imul(h ^ (h >>> 15), 2246822519); h ^= h >>> 13; return (h >>> 0) / 4294967296; };
+function letterFx(n) {
+  if (n.noFx || n.onPath) return false; const l = lxOf(n);
+  if (l.wave || l.rpos || l.rrot || l.rsize || l.growA !== 100 || l.growB !== 100 || l.turnA || l.turnB || n.rise || n.rot || (n.sx ?? 100) !== 100) return true;
+  return !!n.spans?.some(q => q.rise || q.rot || (q.sx ?? 100) !== 100);
+}
+// Chaque lettre avec sa matrice (coordonnées du texte) : { c, adv, st, M }
+function letterGlyphs(n, lines = textLines(n)) {
+  const L = lxOf(n), seg = new Intl.Segmenter('fr', { granularity: 'grapheme' }), all = [];
+  lines.forEach(l => l.segs.forEach(sg => { const st = styleOf(n, sg.st); setFont(mctx, st); let s = ''; for (const { segment: c } of seg.segment(sg.t)) { const a0 = mctx.measureText(s).width; s += c; all.push({ c, l, st, sg: sg.st, adv: mctx.measureText(s).width - a0 }); } }));
+  const N = all.length, W = new Map();
+  all.forEach((g, i) => {
+    const t = N > 1 ? i / (N - 1) : 0, h = k => lxHash(i, k, L.seed);
+    g.s = Math.max(.01, (L.growA + (L.growB - L.growA) * t) / 100 * (1 + L.rsize / 100 * (h(4) - .5) * 2)); g.sx = (g.st.sx ?? 100) / 100;
+    g.rot = (g.st.rot || 0) + L.turnA + (L.turnB - L.turnA) * t + L.rrot * (h(3) - .5) * 2;
+    g.dy = -(g.st.rise || 0) - L.wave * Math.sin(2 * Math.PI * i / Math.max(1, L.waveLen)) + L.rpos * (h(1) - .5) * 2; g.dx = L.rpos * (h(2) - .5) * 2;
+    g.w = g.adv * g.s * g.sx; W.set(g.l, (W.get(g.l) || 0) + g.w);
+  });
+  const X = new Map();
+  for (const g of all) {
+    if (!X.has(g.l)) X.set(g.l, lineX(n, { w: W.get(g.l) }));
+    const x = X.get(g.l); X.set(g.l, x + g.w);
+    g.M = mul(mTrans(x + g.w / 2 + g.dx, g.l.y + g.dy), mul(mRot(-g.rot), mScale(g.s * g.sx, g.s)));
+  }
+  return all;
+}
 function textBox(n, lines = textLines(n)) {
+  if (letterFx(n)) { const g = letterGlyphs(n, lines); if (g.length) return unionBox(g.map(q => mapBox({ x: -q.adv / 2, y: -q.st.size * .92, w: q.adv, h: q.st.size * 1.18 }, q.M))); }
   const w = n.bw || Math.max(1, ...lines.map(l => l.w)), t0 = lines[0]?.top ?? n.size, last = lines.at(-1);
   const x = n.bw ? 0 : n.align === 'center' ? -w / 2 : n.align === 'right' ? -w : 0;
   return { x, y: -t0 * 0.92, w, h: (last?.y || 0) + (last?.top ?? n.size) * 0.26 + t0 * 0.92 };
@@ -211,7 +245,7 @@ function glyphsOnPath(n) {
   if (!subs?.length) return null;
   const p = toPaperSub(subs[0]), L = p.length, out = [];
   setFont(mctx, n);
-  const t = n.text.replace(/\n/g, ' '), total = mctx.measureText(t).width;
+  const t = dispText(n).replace(/\n/g, ' '), total = mctx.measureText(t).width;
   let start = (n.po || 0) / 100 * L;
   if (n.align === 'center') start -= total / 2; else if (n.align === 'right') start -= total;
   for (let i = 0; i < t.length; i++) {
