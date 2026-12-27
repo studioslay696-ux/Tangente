@@ -316,7 +316,7 @@ function textPanel(n) {
   const e = (k, l) => v => edit(l, q => { q[k] = v; }, q => q.type === 'text');
   return bloc('Texte', null, el('div', { class: 'grille' }, el('div', { class: 'large' }, fontButton(n, e('font', 'Police'))),
     num('Corps', n.size, e('size', 'Corps'), { min: 1, max: 5000 }), pick('Graisse', n.weight, [[300, 'Maigre'], [400, 'Normal'], [500, 'Moyen'], [600, 'Demi-gras'], [700, 'Gras'], [800, 'Extra-gras'], [900, 'Noir']], v => e('weight', 'Graisse')(+v)), num('Interligne', n.lh, e('lh', 'Interligne'), { min: .5, max: 5, step: .05 }), num('Approche', n.track, e('track', 'Approche'), { min: -300, max: 2000, step: 5 }),
-    el('div', { class: 'rangee' }, [['left', 'tl', 'Aligner à gauche'], ['center', 'tc', 'Centrer'], ['right', 'tr', 'Aligner à droite']].map(([v, i, l]) => ib(i, l, () => e('align', 'Alignement')(v), { on: n.align === v }))), el('label', { class: 'case' }, el('input', { type: 'checkbox', checked: n.italic, onchange: q => e('italic', 'Italique')(q.target.checked) }), 'Italique'),
+    el('div', { class: 'rangee' }, [['left', 'tl', 'Aligner à gauche'], ['center', 'tc', 'Centrer'], ['right', 'tr', 'Aligner à droite']].map(([v, i, l]) => ib(i, l, () => setTextAlign(v), { on: n.align === v }))), el('label', { class: 'case' }, el('input', { type: 'checkbox', checked: n.italic, onchange: q => e('italic', 'Italique')(q.target.checked) }), 'Italique'),
     n.onPath && [num('Départ', n.po || 0, e('po', 'Départ sur le tracé'), { unit: ' %', min: -100, max: 200 }), el('label', { class: 'case' }, el('input', { type: 'checkbox', checked: !!n.flip, onchange: q => e('flip', 'Retourner')(q.target.checked) }), 'Retourner'), el('button', { class: 'btn large', onclick: textOnPath }, 'Détacher du tracé')], n.bw && !n.onPath && el('button', { class: 'btn large', onclick: () => e('bw', 'Ligne libre')(null) }, 'Convertir en ligne libre'), el('button', { class: 'btn large', onclick: () => editText(nodeOf(n.id)) }, 'Modifier le texte'), el('button', { class: 'btn large', onclick: () => outlineText(false) }, 'Convertir en tracés')));
 }
 function repPanel(n) {
@@ -352,6 +352,15 @@ function renderLayers() {
   if (!out.length) out.push(el('li', { class: 'vide' }, q ? 'Aucun calque ne porte ce nom.' : 'Dessine une forme ou importe une image.'));
   ul.replaceChildren(...out); ul.scrollTop = top;
   const f = [...S.sel][0]; if (f && f !== renderLayers.last) ul.querySelector(`[data-id="${f}"]`)?.scrollIntoView({ block: 'nearest' }); renderLayers.last = f;
+}
+// Alignement d'un texte : les lignes s'alignent entre elles, mais le bloc reste où il est (pas de saut de côté).
+// Un texte libre est ancré sur son bord gauche, son centre ou son bord droit : on déplace l'ancre pour compenser.
+function setTextAlign(v) {
+  edit('Alignement', q => {
+    if (q.align === v) return;
+    if (!q.bw && !q.onPath && q.m) { const b0 = textBox(q); q.align = v; const b1 = textBox(q), d = app(q.m, { x: b0.x, y: 0 }), d1 = app(q.m, { x: b1.x, y: 0 }); q.m = mul(mTrans(d.x - d1.x, d.y - d1.y), q.m); }
+    else q.align = v;
+  }, q => q.type === 'text');
 }
 function rename(n) { const b = document.querySelector(`#liste [data-id="${n.id}"] .nom`); if (!b) return; const i = el('input', { value: n.name, 'aria-label': 'Nom du calque', class: 'renomme' }); let ok = true; i.addEventListener('keydown', e => { if (e.key === 'Enter') i.blur(); if (e.key === 'Escape') { ok = false; i.blur(); } }); i.addEventListener('blur', () => { i.classList.remove('renomme'); const c = nodeOf(n.id); if (ok && c && i.value.trim() && i.value !== c.name) { c.name = i.value.trim(); commit('Renommer'); } else renderLayers(); }); b.closest('li').draggable = false; b.replaceWith(i); i.focus(); i.select(); }
 $('#filtre').addEventListener('input', renderLayers);

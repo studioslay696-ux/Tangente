@@ -29,7 +29,7 @@ function refresh({ ui = true } = {}) {
   if (doc) globalThis.solveJoints?.();
   uiDirty ||= ui;
   if (!raf) raf = requestAnimationFrame(() => {
-    raf = 0; if (!doc) return; paint();
+    raf = 0; if (!doc) return; if (S.editing) scene.querySelector('.saisie')?.place?.(); paint(); // texte en cours d'écriture : alignement, corps, police… suivent tout de suite
     if (uiDirty) { uiDirty = false; renderUI(); if (!D) hint(); }
   });
 }
