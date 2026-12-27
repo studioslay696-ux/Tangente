@@ -95,6 +95,7 @@ function drawOverlay(ctx, W, H) {
   if (S.scope) { const b = bounds(nodeOf(S.scope)); if (b) { ctx.strokeStyle = BLEU; ctx.setLineDash([2, 4]); const a = toScr(b); ctx.strokeRect(a.x - 6, a.y - 6, b.w * S.view.z + 12, b.h * S.view.z + 12); ctx.setLineDash([]); } }
   ctx.strokeStyle = '#D6249F'; snapLines.forEach(l => line(ctx, toScr(l[0]), toScr(l[1])));
   tools[S.tool].overlay?.(ctx);
+  if (typeof modalOverlay === 'function') modalOverlay(ctx, W, H);
   if (S.rulers) drawRulers(ctx, W, H);
   if (S.proof || S.gamut) { const t = [S.proof && 'Épreuve CMJN, papier couché', S.gamut && 'alerte de gamme'].filter(Boolean).join(', '); ctx.font = '500 12px "Plex Cond", sans-serif'; const w = ctx.measureText(t).width + 16; const ty = (S.rulers ? RULER : 0) + 10; ctx.fillStyle = ROUGE; ctx.fillRect(W - w - 12, ty, w, 20); ctx.fillStyle = '#fff'; ctx.fillText(t.charAt(0).toUpperCase() + t.slice(1), W - w - 4, ty + 14); }
 }
