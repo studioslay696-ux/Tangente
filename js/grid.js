@@ -5,6 +5,9 @@
 const GRID0 = { on: true, step: 20, sub: 5, color: '#2B7FD6', alpha: .35, cols: 0, rows: 0, gutter: 20, margin: 40 };
 const gridOf = b => b.grid ? { ...GRID0, ...b.grid } : null;
 const gridShown = () => doc.boards.some(b => b.grid?.on);
+// Le quadrillage est centré sur le plan : une ligne forte passe par le milieu, et les deux bords tombent pareil,
+// quel que soit le format. Renvoie la position (depuis le bord) de la première ligne fine.
+const gridStart = (len, step, sub) => { const big = step * sub, mid = ((len / 2) % big + big) % big; return { mid, first: mid % step }; };
 
 // Bandes de la mise en page sur un axe : [début, fin] de chaque colonne (ou rangée), en coordonnées document
 function gridBands(o, len, n, g) {
@@ -23,8 +26,9 @@ function drawGrids(ctx) {
     const step = Math.max(1, g.step), sub = Math.max(1, Math.round(g.sub)), small = step * z < 6, every = small ? sub : 1;
     if (step * z * every >= 6) {
       for (const [axis, len, o] of [['x', b.w, p.x], ['y', b.h, p.y]]) {
-        for (let i = 0, v = 0; v <= len + 1e-6; i += every, v = i * step) {
-          const strong = i % sub === 0; ctx.globalAlpha = g.alpha * (strong ? 1 : .45);
+        const { mid, first } = gridStart(len, step, sub), v0 = small ? mid : first;
+        for (let v = v0; v <= len + 1e-6; v += step * every) {
+          const strong = ((Math.round((v - mid) / step) % sub) + sub) % sub === 0; ctx.globalAlpha = g.alpha * (strong ? 1 : .45);
           const s = Math.round(o + v * z) + .5; ctx.beginPath();
           if (axis === 'x') { ctx.moveTo(s, p.y); ctx.lineTo(s, p.y + H); } else { ctx.moveTo(p.x, s); ctx.lineTo(p.x + W, s); }
           ctx.stroke();
@@ -47,7 +51,8 @@ function gridNear(axis, vals) {
   for (const b of doc.boards) {
     const g = gridOf(b); if (!g?.on) continue;
     const o = axis === 'x' ? b.x : b.y, len = axis === 'x' ? b.w : b.h, step = Math.max(1, g.step);
-    for (const v of vals) { const k = Math.round((v - o) / step) * step; if (k >= -1e-6 && k <= len + 1e-6) out.push({ v: o + k, b }); }
+    const f0 = gridStart(len, step, Math.max(1, Math.round(g.sub))).first;
+    for (const v of vals) { const k = Math.round((v - o - f0) / step) * step + f0; if (k >= -1e-6 && k <= len + 1e-6) out.push({ v: o + k, b }); }
     const bands = gridBands(o, len, axis === 'x' ? g.cols : g.rows, g);
     bands.forEach(([a, c]) => out.push({ v: a, b }, { v: c, b }));
   }
