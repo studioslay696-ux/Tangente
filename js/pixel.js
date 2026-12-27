@@ -266,7 +266,7 @@ CMD.push(
   C('pgrow', 'Étendre la sélection…', () => hasSel() && ask('Étendre de (px)', 4, v => growSel(Math.abs(v)))), C('pshrink', 'Contracter la sélection…', () => hasSel() && ask('Contracter de (px)', 4, v => growSel(-Math.abs(v)))),
   C('pfeather', 'Adoucir le bord…', () => hasSel() && ask('Rayon d’adoucissement (px)', 8, v => blurSel(v, false, 'Adoucir le bord'))), C('psmooth', 'Lisser la sélection…', () => hasSel() && ask('Rayon de lissage (px)', 4, v => blurSel(v, true, 'Lisser la sélection'))),
   C('player', 'Sélectionner le contenu du calque', selFromLayer), C('pquick', 'Masque rapide', toggleQuick), C('ppath', 'Convertir en tracé vectoriel', selToPath),
-  C('pclear', 'Supprimer dans la sélection', () => clearCmd(false)), C('pclearout', 'Supprimer hors de la sélection', () => clearCmd(true), 'shift+delete'),
+  C('pclear', 'Supprimer dans la sélection', () => clearCmd(false)), C('pclearout', 'Supprimer hors de la sélection', () => S.tool === 'direct' && S.pts.size ? deleteSegments() : clearCmd(true), 'shift+delete'), // Maj+Suppr avec des points choisis : supprime le segment
   C('pfill', 'Remplir avec la couleur du pinceau', fillPixels), C('pcopy', 'Nouveau calque par copie', () => layerVia(false)), C('pcut', 'Nouveau calque par découpe', () => layerVia(true)),
   C('mask', 'Ajouter un masque de fusion', addMask), C('maskinv', 'Inverser le masque', invertMask), C('masksel', 'Sélection depuis le masque', maskToSel), C('maskapply', 'Appliquer le masque', applyMaskCmd), C('maskdel', 'Supprimer le masque', removeMask),
 );

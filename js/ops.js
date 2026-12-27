@@ -175,6 +175,26 @@ function bevelPoint(s, V, cuts, sm, size) {
   ps.ox = ps.oy = pe.ix = pe.iy = 0; ps.k = pe.k = 'c'; [ps, pe, ...mids].forEach(p => { p._new = 1; });
   s.pts.splice(s.pts.indexOf(V), 1, ...mids);
 }
+// Supprimer les segments dont les deux bouts sont choisis : la forme s'ouvre là (ou se coupe en morceaux), les points restent
+function deleteSegments() {
+  let done = 0;
+  for (const n of editable()) {
+    const subs = [];
+    n.subs.forEach((s, si) => {
+      const m = s.pts.length, on = i => S.pts.has(pid(n, si, i)), cut = new Set();
+      for (let i = 0; i < (s.closed ? m : m - 1); i++) if (on(i) && on((i + 1) % m) && m > 1) cut.add(i);
+      if (!cut.size) { subs.push(s); return; }
+      done += cut.size; const runs = []; let run = [];
+      const start = s.closed ? ([...cut][0] + 1) % m : 0;
+      for (let j = 0; j < m; j++) { const i = (start + j) % m; run.push({ ...s.pts[i] }); if (cut.has(i)) { runs.push(run); run = []; } }
+      if (run.length) runs.push(run);
+      runs.filter(r => r.length > 1).forEach(r => { Object.assign(r[0], { ix: 0, iy: 0 }); Object.assign(r.at(-1), { ox: 0, oy: 0 }); subs.push({ closed: false, pts: r }); });
+    });
+    if (done) { n.subs = subs; if (!subs.length) { replaceNode(n.id); S.sel.delete(n.id); } }
+  }
+  if (!done) { toast('Choisis les deux points de chaque côté du segment à retirer (Sélection directe, A)'); return; }
+  S.pts.clear(); commit(done > 1 ? 'Supprimer des segments' : 'Supprimer le segment');
+}
 function removeSel() {
   const qp = S.pts.size ? ptsSel() : [];
   if (qp.length) {
@@ -296,7 +316,7 @@ const CMD = [
   C('front', 'Premier plan', () => arrange(2), 'ctrl+shift+]'), C('fwd', 'Avancer', () => arrange(1), 'ctrl+]'), C('bwd', 'Reculer', () => arrange(-1), 'ctrl+['), C('back', 'Arrière-plan', () => arrange(-2), 'ctrl+shift+['),
   C('union', 'Union', () => boolean('union')), C('subtract', 'Soustraction', () => boolean('subtract')), C('intersect', 'Intersection', () => boolean('intersect')), C('exclude', 'Exclusion', () => boolean('exclude')),
   C('flatten', 'Convertir en tracé', flatten), C('outline', 'Vectoriser le contour', outlineStroke), C('offset', 'Décaler le tracé…', () => ask('Distance (négative vers l’intérieur)', 10, offsetPath)),
-  C('simplify', 'Simplifier', simplify), C('subdivide', 'Subdiviser les points choisis', () => subdivide()), C('unjoin', 'Détacher les lignes reliées', () => unjoinSel()), C('join', 'Joindre', join, 'ctrl+j'),
+  C('simplify', 'Simplifier', simplify), C('subdivide', 'Subdiviser les points choisis', () => subdivide()), C('delseg', 'Supprimer le segment entre les points choisis (Maj+Suppr)', deleteSegments), C('unjoin', 'Détacher les lignes reliées', () => unjoinSel()), C('join', 'Joindre', join, 'ctrl+j'),
   C('reverse', 'Inverser le sens', () => { const n = need(q => q.type === 'path', 'Sélectionne un tracé'); if (n.length) { n.forEach(q => { q.subs.forEach(reverseSub); flipStrokes(q); }); commit('Inverser le sens'); } }),
   C('rotr', 'Pivoter de 90° à droite', () => rotateSel(90), 'ctrl+alt+r'), C('rotl', 'Pivoter de 90° à gauche', () => rotateSel(-90), 'ctrl+alt+l'),
   C('fliph', 'Symétrie horizontale', () => flip('x')), C('flipv', 'Symétrie verticale', () => flip('y')),
