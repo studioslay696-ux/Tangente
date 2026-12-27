@@ -13,13 +13,33 @@ window.addEventListener('pointermove', e => {
   lastMouse = toDoc(localPt(e)); if (MT) { MT.cur = lastMouse; MT.ctrl = e.ctrlKey || e.metaKey; mtApply(); }
 }, true);
 
+// Points choisis en Sélection directe : [{ id du tracé, sous-tracé, index }]
+function mtPoints() {
+  if (S.tool !== 'direct' || !S.pts.size) return null; const o = [];
+  for (const n of editable()) n.subs.forEach((s, si) => s.pts.forEach((_, i) => { if (S.pts.has(pid(n, si, i))) o.push({ id: n.id, si, i }); }));
+  return o.length ? o : null;
+}
+// Pose la transformation T sur l'état de départ : objets entiers, ou seulement les points choisis (et leurs poignées)
+function mtPut(t, T) {
+  if (!t.pts) { applyT(t.orig, T); return; }
+  const lin = (x, y) => ({ x: T[0] * x + T[2] * y, y: T[1] * x + T[3] * y });
+  for (const o of t.orig) { const n = nodeOf(o.id); if (n) n.subs = clone(o.subs); }
+  const touched = new Set();
+  for (const q of t.pts) {
+    const n = nodeOf(q.id), s = n?.subs[q.si], p = s?.pts[q.i]; if (!p) continue;
+    const a = app(T, p), hi = lin(p.ix, p.iy), ho = lin(p.ox, p.oy);
+    Object.assign(p, { x: a.x, y: a.y, ix: hi.x, iy: hi.y, ox: ho.x, oy: ho.y }); touched.add(s);
+  }
+  touched.forEach(s => autoSmooth(s)); // les points automatiques voisins suivent
+}
 function mtStart(mode) {
-  const sel = selected().filter(n => !n.locked && n.type !== 'adjust'); if (!sel.length) return false;
-  const b = unionBox(sel.map(bounds).filter(Boolean)); if (!b) return false;
+  const pts = mtPoints();
+  const sel = pts ? editable() : selected().filter(n => !n.locked && n.type !== 'adjust'); if (!sel.length) return false;
+  const b = pts ? boxOf(pts.map(q => nodeOf(q.id).subs[q.si].pts[q.i])) : unionBox(sel.map(bounds).filter(Boolean)); if (!b) return false;
   const c = { x: b.x + b.w / 2, y: b.y + b.h / 2 }, rect = dessus.getBoundingClientRect();
   let m0 = lastMouse || toDoc({ x: rect.width / 2, y: rect.height / 2 });
   if (mode !== 'move' && Math.hypot(m0.x - c.x, m0.y - c.y) * S.view.z < 20) m0 = { x: c.x + 60 / S.view.z, y: c.y }; // souris sur le centre : un bras de levier quand même
-  MT = { mode, orig: sel.map(clone), c, m0, cur: m0, axis: null, num: ['', ''], k: 0, typed: false, ctrl: false };
+  MT = { mode, pts, orig: sel.map(clone), c, m0, cur: m0, axis: null, num: ['', ''], k: 0, typed: false, ctrl: false };
   snapLines = []; mtApply(); return true;
 }
 
@@ -45,14 +65,14 @@ function mtApply() {
     if (Math.abs(f) < 1e-4) f = 1e-4;
     T = mScale(axis === 'y' ? 1 : f, axis === 'x' ? 1 : f, c); label = `Échelle  ${round(f, 3)}${axis ? ' (' + axis.toUpperCase() + ')' : ''}`;
   }
-  t.T = T; applyT(t.orig, T);
+  t.T = T; mtPut(t, T);
   const typing = typed ? `   valeur : ${t.num[0] || '…'}${t.mode === 'move' && !axis ? ` , ${t.num[1] || (t.k ? '…' : '')}` : ''}` : '';
   hint(`${label}${axis ? `   axe ${axis.toUpperCase()}` : ''}${typing}   — tape une valeur, X / Y : axe, Ctrl : paliers, Entrée ou clic : valider, Échap : annuler`);
   refresh();
 }
 function mtEnd(ok) {
   const t = MT; if (!t) return; MT = null; mtEndAt = performance.now();
-  if (ok) { applyT(t.orig, t.T || ID); commit(MT_NAMES[t.mode]); } else { applyT(t.orig, ID); refresh(); }
+  if (ok) { mtPut(t, t.T || ID); commit(MT_NAMES[t.mode] + (t.pts ? (t.pts.length > 1 ? ' les points' : ' le point') : '')); } else { mtPut(t, ID); refresh(); }
   hint(); renderUI();
 }
 
@@ -65,7 +85,7 @@ window.addEventListener('keydown', e => {
     if (k === 'Enter' || k === ' ') return mtEnd(true);
     const lk = k.toLowerCase();
     if (lk === 'x' || lk === 'y') { t.axis = t.axis === lk ? null : lk; if (t.axis) t.k = 0; return mtApply(); }
-    if (lk === 'g' || lk === 'r' || lk === 's') { const mode = { g: 'move', r: 'rotate', s: 'scale' }[lk]; if (mode !== t.mode) { applyT(t.orig, ID); t.mode = mode; t.num = ['', '']; t.k = 0; t.typed = false; t.axis = null; } return mtApply(); } // changer de transformation en cours de route
+    if (lk === 'g' || lk === 'r' || lk === 's') { const mode = { g: 'move', r: 'rotate', s: 'scale' }[lk]; if (mode !== t.mode) { mtPut(t, ID); t.mode = mode; t.num = ['', '']; t.k = 0; t.typed = false; t.axis = null; } return mtApply(); } // changer de transformation en cours de route
     if (k === 'Tab' || k === ',' || k === ';') { if (t.mode === 'move' && !t.axis) { t.k = t.k ? 0 : 1; t.typed = true; } return mtApply(); }
     if (k === 'Backspace') { if (t.num[t.k]) t.num[t.k] = t.num[t.k].slice(0, -1); else if (t.k) t.k = 0; t.typed = !!(t.num[0] || t.num[1]); return mtApply(); }
     if (/^[0-9]$/.test(k) || k === '.') { t.num[t.k] += k; t.typed = true; return mtApply(); }
@@ -78,7 +98,6 @@ window.addEventListener('keydown', e => {
   if (typing(e) || document.querySelector('dialog[open]') || document.body.classList.contains('mode-planche') || D || S.editing || doc.sel?.bmp && tools[S.tool].px) return;
   if (!['select', 'direct'].includes(S.tool) && lk !== 'g') return; // G sur un autre outil avec une sélection : déplacer aussi
   if (!S.sel.size) return; // rien de sélectionné : la touche garde son rôle (G = outil Dégradé)
-  if (S.tool === 'direct' && S.pts.size) return; // points choisis : la Sélection directe garde la main
   closePops(); if (mtStart({ g: 'move', r: 'rotate', s: 'scale' }[lk])) { e.preventDefault(); e.stopImmediatePropagation(); }
 }, true);
 window.addEventListener('keyup', e => { if (MT && (e.key === 'Control' || e.key === 'Meta')) { MT.ctrl = false; mtApply(); } }, true);
