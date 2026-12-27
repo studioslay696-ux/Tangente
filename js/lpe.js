@@ -34,9 +34,9 @@ const LPE = {
     for (let i = 0; i < clamp(Math.round(e.count), 1, 500); i++) { out.push(mapSubs(subs, M)); M = mul(step, M); }
     return e.fuse && allClosed(subs) ? boolSubs(out.map(q => ({ subs: q, rule: 'nonzero' })), 'union') : out.flat(); },
     ui: (e, set) => [num('Nombre', e.count, v => set({ count: clamp(Math.round(v), 1, 500) }), { min: 1, max: 500, key: 'lc' }), num('Rotation', -e.angle, v => set({ angle: -v }), { unit: '°', key: 'la' }), num('Décalage X', e.dx, v => set({ dx: v }), { key: 'lx' }), num('Décalage Y', e.dy, v => set({ dy: v }), { key: 'ly' }), num('Échelle', e.scale, v => set({ scale: Math.max(1, v) }), { min: 1, max: 1000, unit: ' %', key: 'ls' }), lpeCheck('Fusionner', e.fuse, v => set({ fuse: v }))] },
-  mirror: { name: 'Symétrie', d: { axis: 'v', at: 'edge', fuse: true }, run: (subs, e) => {
+  mirror: { name: 'Symétrie', d: { axis: 'v', at: 'edge', fuse: true, obj: null }, run: (subs, e) => {
     let cur = subs; if (e.axis !== 'h') cur = mirrorOnce(cur, 'x', e); if (e.axis !== 'v') cur = mirrorOnce(cur, 'y', e); return cur; },
-    ui: (e, set) => [pick('Axe', e.axis, [['v', 'Vertical'], ['h', 'Horizontal'], ['both', 'Les deux']], v => set({ axis: v })), pick('Position', e.at, [['edge', 'Sur le bord'], ['center', 'Au centre']], v => set({ at: v })), lpeCheck('Fusionner', e.fuse, v => set({ fuse: v }))] },
+    ui: (e, set, n) => [pick('Axe', e.axis, [['v', 'Vertical'], ['h', 'Horizontal'], ['both', 'Les deux']], v => set({ axis: v })), pick('Position', e.at, [['edge', 'Sur le bord'], ['center', 'Au centre'], ['object', 'Autour d’un objet']], v => set({ at: v })), ...(e.at === 'object' ? mirrorObjUi(e, set, n) : []), lpeCheck('Fusionner', e.fuse, v => set({ fuse: v }))] },
   warp: { name: 'Déformation', d: { style: 'arch', bend: 30 }, run: (subs, e) => {
     const b0 = subsBounds(subs); if (!b0 || !b0.w) return subs; const b = { ...b0, h: b0.h || b0.w / 4 }, k = e.bend / 100, cx = b.x + b.w / 2, cy = b0.y + b0.h / 2; // un trait plat ondule quand même
     const f = p => { const u = (p.x - cx) / (b.w / 2), v = (p.y - cy) / (b.h / 2);
@@ -54,7 +54,8 @@ const reverseCopy = s => { const q = clone(s); reverseSub(q); return q; };
 // son contour puis celui du reflet. Dans les deux cas, un seul point au raccord. Le reste passe par l'union (Fusionner).
 function mirrorOnce(subs, ax, e) {
   const b = subsBounds(subs); if (!b) return subs;
-  const c = e.at === 'edge' ? (ax === 'x' ? b.x + b.w : b.y + b.h) : (ax === 'x' ? b.x + b.w / 2 : b.y + b.h / 2), tol = .5;
+  const t = e.at === 'object' && e.obj && nodeOf(e.obj), tb = t && bounds(t), o = tb ? { x: tb.x, y: tb.y, w: tb.w, h: tb.h } : b; // par rapport à un objet : l'axe passe par son centre
+  const c = e.at === 'edge' ? (ax === 'x' ? b.x + b.w : b.y + b.h) : (ax === 'x' ? o.x + o.w / 2 : o.y + o.h / 2), tol = .5;
   const flip = (list, at) => mapSubs(list, ax === 'x' ? mMirror(90, { x: at, y: 0 }) : mMirror(0, { x: 0, y: at })).map(reverseCopy);
   const on = p => Math.abs((ax === 'x' ? p.x : p.y) - c) <= tol, along = (p, q) => on(p) && on(q) && Math.abs(ax === 'x' ? p.ox : p.oy) < tol && Math.abs(ax === 'x' ? q.ix : q.iy) < tol;
   const direct = [], rest = [];
@@ -109,11 +110,34 @@ function weldSubs(subs, tol) {
     return { closed, pts: out };
   });
 }
+// Symétrie par rapport à un objet (comme le « Mirror Object » de Blender) : on le choisit dans la liste ou en cliquant dessus
+let lpePick = null;
+function mirrorObjUi(e, set, n) {
+  const opts = [['', '— choisir un objet —']]; eachNode(q => { if (q.id !== n.id && q.type !== 'adjust') opts.push([q.id, q.name || q.type]); });
+  return [el('div', { class: 'large' }, pick('Objet', e.obj && nodeOf(e.obj) ? e.obj : '', opts, v => set({ obj: v || null }))),
+    el('button', { type: 'button', class: 'btn large', title: 'Clique ensuite sur l’objet qui sert de centre (Échap pour annuler)', onclick: () => {
+      lpePick = q => { if (!q) { toast('Aucun objet à cet endroit'); return; } if (q.id === n.id) { toast('Choisis un autre objet que celui-ci'); return; } set({ obj: q.id }); toast(`Symétrie autour de « ${q.name} »`); };
+      dessus.style.cursor = 'crosshair'; toast('Clique sur l’objet qui sert de centre');
+    } }, 'Pointer l’objet sur le dessin')];
+}
+dessus.addEventListener('pointerdown', ev => {
+  if (!lpePick) return; ev.stopImmediatePropagation(); ev.preventDefault();
+  const f = lpePick; lpePick = null; dessus.style.cursor = tools[S.tool].cursor; f(hitAt(toDoc(localPt(ev)), { list: doc.nodes }));
+}, true);
+addEventListener('keydown', ev => { if (lpePick && ev.key === 'Escape') { lpePick = null; dessus.style.cursor = tools[S.tool].cursor; ev.stopImmediatePropagation(); } }, true);
 const lpeCheck = (label, v, fn) => el('label', { class: 'case' }, el('input', { type: 'checkbox', checked: !!v, onchange: e => fn(e.target.checked) }), label);
 
-const lpeCache = new Map();
+const lpeCache = new Map(), lpeBusy = new Set();
 function lpeApply(n, g) {
-  const key = JSON.stringify([g, n.lpe]), hit = lpeCache.get(n.id); if (hit?.key === key) return hit.subs; let subs = g;
+  if (lpeBusy.has(n.id)) return g; // deux objets en miroir l'un de l'autre : on ne tourne pas en rond
+  lpeBusy.add(n.id);
+  try {
+    const refs = n.lpe.map(e => e.obj && e.on !== false && nodeOf(e.obj) ? bounds(nodeOf(e.obj)) : 0); // l'objet de référence bouge : on recalcule
+    const key = JSON.stringify([g, n.lpe, refs]), hit = lpeCache.get(n.id); if (hit?.key === key) return hit.subs; return lpeRun(n, g, key);
+  } finally { lpeBusy.delete(n.id); }
+}
+function lpeRun(n, g, key) {
+  let subs = g;
   for (const e of n.lpe) { if (e.on === false || !LPE[e.type]) continue; try { const r = LPE[e.type].run(subs, e, n); if (r?.length) subs = r; } catch (err) { console.warn('Effet ignoré', e.type, err); } }
   lpeCache.set(n.id, { key, subs }); return subs;
 }

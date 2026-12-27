@@ -88,7 +88,7 @@ function modPanel(n, one) {
       up: i > 0 && (() => ch('Ordre des modificateurs', l => l.splice(i - 1, 0, l.splice(i, 1)[0]))), down: i < L.length - 1 && (() => ch('Ordre des modificateurs', l => l.splice(i + 1, 0, l.splice(i, 1)[0]))),
       dup: () => ch('Dupliquer : ' + d.name, l => l.splice(i + 1, 0, clone(l[i]))), remove: () => ch('Retirer : ' + d.name, l => l.splice(i, 1)),
       apply: () => lpeApplyOne(id, i),
-    }, el('div', { class: 'grille' }, d.ui(e, set))));
+    }, el('div', { class: 'grille' }, d.ui(e, set, n))));
   });
   // Contraintes
   if (one && n.type === 'path' && (n.cons?.length || n.consMod)) cards.push(modCard(`${id}:cons`, 'Contraintes', 'cons', {
