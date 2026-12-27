@@ -78,13 +78,15 @@ async function outlineText(keep) {
   for (const id of ids) {
     let n = nodeOf(id); const face = await realFace(n); n = nodeOf(id); if (!n) continue; const make = letterMaker(n, face), L = [], on = n.onPath && glyphsOnPath(n);
     if (on) for (const g of on) L.push([g.c, mul(g.m, mTrans(-g.w / 2, 0))]);
-    else textLines(n).forEach((l, i) => { setFont(mctx, n); let s = ''; for (const { segment: c } of new Intl.Segmenter('fr', { granularity: 'grapheme' }).segment(l.t)) { s += c; const a = mctx.measureText(s).width - mctx.measureText(c).width; /* tient compte du crénage */ L.push([c, mul(n.m, mTrans(lineX(n, l) + a, i * n.lh * n.size))]); } });
-    const letters = L.map(([c, M]) => ({ c, subs: mapSubs(make(c), M) })).filter(l => l.subs.length); if (!letters.length) continue;
+    else textLines(n).forEach(l => l.segs.forEach(sg => { const st = styleOf(n, sg.st); setFont(mctx, st); let s = ''; for (const { segment: c } of new Intl.Segmenter('fr', { granularity: 'grapheme' }).segment(sg.t)) { s += c; const a = mctx.measureText(s).width - mctx.measureText(c).width; /* tient compte du crénage */ L.push([c, mul(n.m, mTrans(lineX(n, l) + sg.x + a, l.y)), sg.st]); } }));
+    const makers = new Map([['null', make]]); // texte riche : une forme de lettres par police et taille
+    for (const [, , st] of L) { const k = JSON.stringify(st ?? null); if (!makers.has(k)) { const q = styleOf(n, st); makers.set(k, letterMaker(q, q.font === n.font ? face : await realFace(q))); } }
+    const letters = L.map(([c, M, st]) => ({ c, st, subs: mapSubs(makers.get(JSON.stringify(st ?? null))(c), M) })).filter(l => l.subs.length); if (!letters.length) continue;
     const paints = [...n.fills, ...n.strokes], keepLook = { opacity: n.opacity, blend: n.blend, fx: clone(n.fx), ...(n.mask ? { mask: clone(n.mask) } : {}) }; let r;
     if (paints.some(p => p.type !== 'solid')) { // un dégradé traverse tout le mot : un seul tracé
       r = { ...mkPath(letters.flatMap(l => l.subs), clone(n.fills), clone(n.strokes), n.name), ...keepLook }; const b = bounds(r);
       [...r.fills, ...r.strokes].forEach((p, i) => { if (p.type === 'pattern') { const L = mul(inv(patFrame(p, r)), patMat(paints[i], n)); p.t = { x: L[4], y: L[5], s: Math.hypot(L[0], L[1]), a: Math.atan2(L[1], L[0]) * 180 / Math.PI }; return; } if (p.type === 'solid') return; const q = gradPts(paints[i], n), f = z => [(z.x - b.x) / (b.w || 1), (z.y - b.y) / (b.h || 1)], [x0, y0] = f(q.a), [x1, y1] = f(q.b); p.g = { x0, y0, x1, y1 }; });
-    } else r = { ...mkGroup(letters.map(l => mkPath(l.subs, clone(n.fills), clone(n.strokes), l.c)), n.name), ...keepLook };
+    } else r = { ...mkGroup(letters.map(l => mkPath(l.subs, l.st?.color ? clone(n.fills).map(p => ({ ...p, color: l.st.color })) : clone(n.fills), clone(n.strokes), l.c)), n.name), ...keepLook };
     if (keep) { n.hidden = true; replaceNode(n.id, n, r); } else replaceNode(n.id, r); out.push(r.id);
   }
   if (!out.length) return toast('Ce texte n’a rien à convertir'); S.sel = new Set(out); S.pts.clear(); commit('Convertir le texte en tracés');

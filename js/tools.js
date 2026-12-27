@@ -669,34 +669,103 @@ tools.text = {
   overlay(ctx) { if (!D?.p0) return; const b = boxOf([toScr(D.p0), toScr(D.p)]); ctx.strokeStyle = BLEU; ctx.strokeRect(b.x, b.y, b.w, b.h); },
 };
 let endEdit = null;
+// Écriture d'un texte : une zone de texte riche posée sur le dessin. On peut y choisir des lettres et changer
+// leur police, taille, graisse, italique ou couleur depuis le panneau (le texte reste ouvert pendant ce temps).
+const spanCss = (n, st) => { const q = styleOf(n, st); return `font:${fontOf(q)};letter-spacing:${q.track / 1000 * q.size}px;${st?.color ? `color:${st.color};` : ''}`; };
+function richOffset(root, node, off) { // position dans le texte d'un point de la zone (nœud DOM + décalage)
+  let n = 0; const w = document.createTreeWalker(root, NodeFilter.SHOW_TEXT | NodeFilter.SHOW_ELEMENT);
+  if (node === root) { for (let i = 0; i < off && i < root.childNodes.length; i++) n += richText(root.childNodes[i]).length; return n; }
+  for (let q = w.nextNode(); q; q = w.nextNode()) {
+    if (q === node) return n + (q.nodeType === 3 ? off : [...q.childNodes].slice(0, off).reduce((a, c) => a + richText(c).length, 0));
+    if (q.nodeType === 3) n += q.data.length; else if (q.tagName === 'BR' && !q.dataset.fin) n += 1;
+  }
+  return n;
+}
+const richText = el => el.nodeType === 3 ? el.data : el.tagName === 'BR' ? (el.dataset.fin ? '' : '\n') : [...el.childNodes].map(richText).join('');
+function richPoint(root, k) { // l'inverse : le nœud texte et le décalage pour une position
+  const w = document.createTreeWalker(root, NodeFilter.SHOW_TEXT); let last = null;
+  for (let q = w.nextNode(); q; q = w.nextNode()) { if (k <= q.data.length) return [q, k]; k -= q.data.length; last = q; }
+  return last ? [last, last.data.length] : [root, 0];
+}
 function editText(n, fresh = false) {
   endEdit?.();
-  const ta = document.createElement('textarea'), id = n.id;
-  ta.className = 'saisie'; ta.value = n.text; ta.spellcheck = false; ta.setAttribute('aria-label', 'Contenu du texte');
-  S.editing = id;
+  const ta = document.createElement('div'), id = n.id;
+  ta.className = 'saisie'; ta.spellcheck = false; ta.setAttribute('role', 'textbox'); ta.setAttribute('aria-multiline', 'true'); ta.setAttribute('aria-label', 'Contenu du texte');
+  try { ta.contentEditable = 'plaintext-only'; } catch { ta.contentEditable = 'true'; }
+  S.editing = id; ta.selA = 0; ta.selB = n.text.length;
+  // le contenu de la zone : le texte, découpé en morceaux de style
+  ta.render = () => {
+    const t = nodeOf(id); if (!t) return;
+    ta.replaceChildren(...textRuns(t).filter(r => r.b > r.a).map(r => { const txt = t.text.slice(r.a, r.b); if (!r.st) return document.createTextNode(txt); const sp = el('span', { style: spanCss(t, r.st) }, txt); sp.dataset.st = JSON.stringify(r.st); return sp; }));
+    if (!t.text || t.text.endsWith('\n')) { const br = document.createElement('br'); br.dataset.fin = '1'; ta.append(br); } // une dernière ligne vide reste visible
+  };
+  // relire la zone : texte et morceaux de style, sans valider dans l'historique
+  ta.read = () => {
+    let text = ''; const spans = [];
+    const go = (e, st) => { for (const c of e.childNodes) { if (c.nodeType === 3) { if (st && c.data) spans.push({ a: text.length, b: text.length + c.data.length, ...st }); text += c.data; } else if (c.tagName === 'BR') { if (!c.dataset.fin) text += '\n'; } else { const s2 = c.dataset?.st ? { ...st, ...JSON.parse(c.dataset.st) } : st; if (c.tagName === 'DIV' && text && !text.endsWith('\n')) text += '\n'; go(c, s2); } } };
+    go(ta, null); return { text, spans };
+  };
+  ta.sync = () => { const t = nodeOf(id); if (!t) return; const r = ta.read(); t.text = r.text; t.spans = r.spans; cleanSpans(t); };
+  ta.select = (a, b) => { const [n1, o1] = richPoint(ta, a), [n2, o2] = richPoint(ta, b), r = document.createRange(); r.setStart(n1, o1); r.setEnd(n2, o2); const sel = getSelection(); sel.removeAllRanges(); sel.addRange(r); };
   const place = () => {
     const t = nodeOf(id); if (!t) return;
-    const c = { ...t, text: ta.value || ' ', onPath: null }, lines = textLines(c), b = textBox(c, lines), m = mctx.measureText('x');
-    const asc = m.fontBoundingBoxAscent, top = -((t.lh * t.size - asc - m.fontBoundingBoxDescent) / 2 + asc);
+    const r = ta.read(), c = { ...t, text: r.text || ' ', spans: r.spans, onPath: null }, lines = textLines(c), b = textBox(c, lines);
+    const first = styleOf(t, textRuns(c).find(q => q.b > q.a)?.st); setFont(mctx, { ...t, size: lines[0]?.top || t.size, font: first.font, weight: first.weight, italic: first.italic }); const m = mctx.measureText('x'), S0 = lines[0]?.top || t.size;
+    const asc = m.fontBoundingBoxAscent, top = -((t.lh * S0 - asc - m.fontBoundingBoxDescent) / 2 + asc);
     let M = t.m; if (t.onPath) { const q = textBounds(t); M = q ? mTrans(q.x + q.w / 2 - b.x - b.w / 2, q.y + q.h / 2) : M; }
     const f = t.fills.find(isOn);
     Object.assign(ta.style, {
       font: fontOf(t), lineHeight: t.lh, letterSpacing: t.track / 1000 * t.size + 'px', textAlign: t.align, whiteSpace: t.bw ? 'pre-wrap' : 'pre',
-      width: b.w + (t.bw ? 0 : t.size) + 'px', height: (lines.length + .2) * t.lh * t.size + 'px', color: paintHex(f),
-      transform: `matrix(${mul([S.view.z, 0, 0, S.view.z, S.view.x, S.view.y], mul(M, mTrans(b.x - (t.bw ? 0 : t.align === 'center' ? t.size / 2 : t.align === 'right' ? t.size : 0), top))).join()})`,
+      width: b.w + (t.bw ? 0 : S0) + 'px', minHeight: b.h + 'px', height: 'auto', color: paintHex(f),
+      transform: `matrix(${mul([S.view.z, 0, 0, S.view.z, S.view.x, S.view.y], mul(M, mTrans(b.x - (t.bw ? 0 : t.align === 'center' ? S0 / 2 : t.align === 'right' ? S0 : 0), top))).join()})`,
     });
+    // les morceaux suivent les réglages de base (police, corps…) changés pendant l'écriture
+    ta.querySelectorAll('span[data-st]').forEach(sp => { sp.style.cssText = spanCss(t, JSON.parse(sp.dataset.st)); });
   };
+  let cleanup = () => {};
   const done = () => {
     if (endEdit !== done) return;
-    endEdit = null; S.editing = null; const v = ta.value; ta.remove();
+    cleanup(); endEdit = null; S.editing = null; const r = ta.read(); ta.remove();
     const q = locate(id); if (!q) { refresh(); return; }
-    if (!v.trim()) { q.list.splice(q.i, 1); S.sel.delete(id); fresh ? refresh() : commit('Supprimer'); return; }
-    if (v !== q.node.text || fresh) { q.node.text = v; q.node.name = v.split('\n')[0].slice(0, 28); commit(fresh ? 'Texte' : 'Modifier le texte'); } else refresh();
+    if (!r.text.trim()) { q.list.splice(q.i, 1); S.sel.delete(id); fresh ? refresh() : commit('Supprimer'); return; }
+    const was = { text: q.node.text, spans: JSON.stringify(q.node.spans || null) }; // les réglages de lettres sont déjà dans l'historique
+    q.node.text = r.text; q.node.spans = r.spans; cleanSpans(q.node);
+    if (r.text !== was.text || JSON.stringify(q.node.spans || null) !== was.spans || fresh) { q.node.name = r.text.split('\n')[0].slice(0, 28); commit(fresh ? 'Texte' : 'Modifier le texte'); } else { refresh(); renderUI(); }
   };
   endEdit = done; ta.place = place;
-  ta.addEventListener('input', place); ta.addEventListener('blur', done);
-  ta.addEventListener('keydown', e => { e.stopPropagation(); if (e.key === 'Escape' || (e.key === 'Enter' && (e.ctrlKey || e.metaKey))) { e.preventDefault(); done(); } });
-  scene.append(ta); place(); refresh(); setTimeout(() => { ta.focus(); ta.select(); });
+  // le panneau (et les fenêtres de couleur ou de police) servent à styler la sélection : y cliquer ne ferme pas le texte
+  let inPanel = false;
+  const downAt = e => { inPanel = !!e.target.closest?.('#cote, .pop, dialog'); };
+  addEventListener('pointerdown', downAt, true);
+  const selWatch = () => { const s = getSelection(); if (document.activeElement !== ta || ta.quiet || !s.rangeCount || !ta.contains(s.anchorNode)) return; /* réglage depuis le panneau : la sélection mémorisée ne bouge pas */ const r = s.getRangeAt(0); ta.selA = richOffset(ta, r.startContainer, r.startOffset); ta.selB = richOffset(ta, r.endContainer, r.endOffset); };
+  document.addEventListener('selectionchange', selWatch);
+  cleanup = () => { removeEventListener('pointerdown', downAt, true); document.removeEventListener('selectionchange', selWatch); };
+  ta.addEventListener('input', () => { place(); });
+  ta.addEventListener('blur', () => setTimeout(() => { if (endEdit !== done) return; const a = document.activeElement; if (a === ta || inPanel || a?.closest?.('#cote, .pop, dialog')) return; done(); }, 0));
+  ta.addEventListener('paste', e => { e.preventDefault(); e.stopPropagation(); const t = e.clipboardData?.getData('text/plain') || ''; document.execCommand('insertText', false, t); });
+  ta.addEventListener('keydown', e => {
+    e.stopPropagation();
+    if (e.key === 'Escape' || (e.key === 'Enter' && (e.ctrlKey || e.metaKey))) { e.preventDefault(); done(); return; }
+    if (e.key === 'Enter') { e.preventDefault(); document.execCommand('insertText', false, '\n'); }
+  });
+  ta.render(); scene.append(ta); place(); refresh(); renderUI();
+  setTimeout(() => { ta.focus(); ta.select(0, nodeOf(id)?.text.length || 0); });
+}
+// Régler une partie du texte en cours d'écriture (lettres choisies). Renvoie faux s'il n'y a pas de lettres choisies.
+function spanEdit(props, label, key) {
+  const ta = scene.querySelector('.saisie'); if (!S.editing || !ta) return false;
+  const a = Math.min(ta.selA, ta.selB), b = Math.max(ta.selA, ta.selB); if (!(b > a)) return false;
+  const t = nodeOf(S.editing); ta.sync(); t.spans = [...(t.spans || []), { a, b, ...props }]; cleanSpans(t);
+  commit(label, key); ta.quiet = true; ta.render(); ta.place(); ta.selA = a; ta.selB = b;
+  if (document.activeElement === ta) ta.select(a, b); // jamais depuis le panneau : poser une sélection rendrait la main à la zone (et la touche en cours y écrirait)
+  setTimeout(() => { ta.quiet = false; }, 60);
+  return true;
+}
+// Le style d'une lettre choisie (pour afficher les réglages de la sélection dans le panneau)
+function spanStyleAt() {
+  const ta = scene.querySelector('.saisie'); if (!S.editing || !ta) return null;
+  const a = Math.min(ta.selA, ta.selB), b = Math.max(ta.selA, ta.selB); if (!(b > a)) return null;
+  const t = nodeOf(S.editing); return styleOf(t, textRuns({ ...t, ...ta.read() }).find(r => r.b > a && r.a <= a)?.st);
 }
 
 // Ciseaux

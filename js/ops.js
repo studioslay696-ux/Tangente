@@ -356,7 +356,7 @@ const MENUS = {
 const CONTEXT = ['cut', 'copy', 'paste', 'dup', 'del', '-', 'group', 'ungroup', 'clip', 'symbol', 'pattern', '-', 'front', 'back', '-', 'flatten', 'simplify', 'raster'];
 
 // ---------- Clavier ----------
-const typing = e => /^(INPUT|TEXTAREA|SELECT)$/.test(e.target.tagName) && e.target.type !== 'range' && e.target.type !== 'checkbox';
+const typing = e => (/^(INPUT|TEXTAREA|SELECT)$/.test(e.target.tagName) && e.target.type !== 'range' && e.target.type !== 'checkbox') || !!e.target.isContentEditable;
 addEventListener('keydown', e => {
   if (document.querySelector('dialog[open]')) return;
   const ctrl = e.ctrlKey || e.metaKey, k = e.key.toLowerCase();

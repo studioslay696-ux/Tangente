@@ -71,10 +71,11 @@ function drawText(ctx, n) {
   const glyphs = n.onPath && glyphsOnPath(n), lines = glyphs ? null : textLines(n);
   const run = fn => {
     if (glyphs) for (const g of glyphs) { ctx.save(); ctx.transform(...g.m); fn(g.c, -g.w / 2, 0, g.m); ctx.restore(); }
-    else { ctx.save(); ctx.transform(...n.m); lines.forEach((l, i) => fn(l.t, lineX(n, l), i * n.lh * n.size, n.m)); ctx.restore(); }
+    else { ctx.save(); ctx.transform(...n.m); lines.forEach(l => l.segs.forEach(g => fn(g.t, lineX(n, l) + g.x, l.y, n.m, g.st))); ctx.restore(); }
   };
-  for (const f of n.fills) if (isOn(f)) run((t, x, y, M) => { setFont(ctx, n); ctx.fillStyle = paintStyle(ctx, f, n, inv(M)); ctx.fillText(t, x, y); });
-  for (const s of n.strokes) if (isOn(s) && s.width > 0) run((t, x, y, M) => { setFont(ctx, n); setStroke(ctx, s); ctx.strokeStyle = paintStyle(ctx, s, n, inv(M)); ctx.strokeText(t, x, y); });
+  // texte riche : chaque morceau garde sa police et sa taille ; sa couleur remplace celle des remplissages
+  for (const f of n.fills) if (isOn(f)) run((t, x, y, M, st) => { setFont(ctx, styleOf(n, st)); ctx.fillStyle = st?.color || paintStyle(ctx, f, n, inv(M)); ctx.fillText(t, x, y); });
+  for (const s of n.strokes) if (isOn(s) && s.width > 0) run((t, x, y, M, st) => { setFont(ctx, styleOf(n, st)); setStroke(ctx, s); ctx.strokeStyle = paintStyle(ctx, s, n, inv(M)); ctx.strokeText(t, x, y); });
 }
 
 // Calques temporaires pour l'opacité de groupe, les modes de fusion et les effets

@@ -138,23 +138,63 @@ function setFont(ctx, n) {
   ctx.font = fontOf(n); ctx.textBaseline = 'alphabetic'; ctx.textAlign = 'left';
   if ('letterSpacing' in ctx) ctx.letterSpacing = (n.track / 1000 * n.size) + 'px';
 }
-function textLines(n) {
-  setFont(mctx, n);
-  const out = [];
-  for (const raw of n.text.split('\n')) {
-    if (!n.bw) { out.push(raw); continue; }
-    let line = '';
-    for (const word of raw.split(/(?<= )/)) {
-      if (line && mctx.measureText((line + word).trimEnd()).width > n.bw) { out.push(line.trimEnd()); line = word; } else line += word;
-    }
-    out.push(line);
+// Texte riche : n.spans = [{ a, b, font?, size?, weight?, italic?, color? }], des plages de lettres (a inclus, b exclu)
+// qui changent le style de base du texte. Le dernier réglage posé sur une lettre l'emporte.
+const SPAN_KEYS = ['font', 'size', 'weight', 'italic', 'color'];
+const styleOf = (n, st) => st ? { ...n, ...st } : n;
+function textRuns(n) {
+  const L = n.text.length; if (!n.spans?.length) return [{ a: 0, b: L, st: null }];
+  const cuts = [...new Set([0, L, ...n.spans.flatMap(q => [clamp(q.a, 0, L), clamp(q.b, 0, L)])])].sort((x, y) => x - y), out = [];
+  for (let i = 0; i < cuts.length - 1; i++) {
+    const a = cuts[i], b = cuts[i + 1]; let st = null;
+    for (const q of n.spans) if (q.a <= a && q.b >= b) for (const k of SPAN_KEYS) if (q[k] !== undefined) (st ||= {})[k] = q[k];
+    const prev = out.at(-1); if (prev && JSON.stringify(prev.st) === JSON.stringify(st)) prev.b = b; else out.push({ a, b, st });
   }
-  return out.map(t => ({ t, w: mctx.measureText(t).width }));
+  return out;
+}
+// Ramène les plages à des morceaux sans chevauchement, collés quand ils se ressemblent
+function cleanSpans(n) { const r = n.text.length ? textRuns(n).filter(q => q.st && q.b > q.a).map(q => ({ a: q.a, b: q.b, ...q.st })) : []; if (r.length) n.spans = r; else delete n.spans; }
+function textLines(n) {
+  if (!n.spans?.length) { // texte d'un seul style (le cas courant)
+    setFont(mctx, n);
+    const out = [];
+    for (const raw of n.text.split('\n')) {
+      if (!n.bw) { out.push(raw); continue; }
+      let line = '';
+      for (const word of raw.split(/(?<= )/)) {
+        if (line && mctx.measureText((line + word).trimEnd()).width > n.bw) { out.push(line.trimEnd()); line = word; } else line += word;
+      }
+      out.push(line);
+    }
+    return out.map((t, i) => { const w = mctx.measureText(t).width; return { t, w, y: i * n.lh * n.size, top: n.size, segs: [{ t, x: 0, st: null }] }; });
+  }
+  const runs = textRuns(n), T = n.text;
+  const width = (a, b) => { let w = 0; for (const r of runs) { const x = Math.max(a, r.a), y = Math.min(b, r.b); if (x < y) { setFont(mctx, styleOf(n, r.st)); w += mctx.measureText(T.slice(x, y)).width; } } return w; };
+  const trim = (a, b) => { while (b > a && T[b - 1] === ' ') b--; return b; };
+  const L = []; let p = 0;
+  for (const raw of T.split('\n')) {
+    const a0 = p, b0 = p + raw.length; p = b0 + 1;
+    if (!n.bw) { L.push([a0, b0]); continue; }
+    const words = []; const re = / *[^ ]+ */g; let m; while ((m = re.exec(raw))) words.push([a0 + m.index, a0 + m.index + m[0].length]);
+    if (!words.length) { L.push([a0, b0]); continue; }
+    let cur = a0, end = words[0][1];
+    for (const [wa, wb] of words.slice(1)) { if (width(cur, trim(cur, wb)) > n.bw) { L.push([cur, trim(cur, end)]); cur = wa; } end = wb; }
+    L.push([cur, b0]);
+  }
+  setFont(mctx, { ...n, size: 100 }); const fm = mctx.measureText('x'), asc = (fm.fontBoundingBoxAscent || 92) / 100, desc = (fm.fontBoundingBoxDescent || 26) / 100;
+  let y = 0, prevTop = null;
+  return L.map(([a, b]) => {
+    const segs = []; let x = 0, top = 0;
+    for (const r of runs) { const u = Math.max(a, r.a), v = Math.min(b, r.b); if (u < v) { const st = styleOf(n, r.st); setFont(mctx, st); const t = T.slice(u, v), w = mctx.measureText(t).width; segs.push({ t, x, st: r.st }); x += w; top = Math.max(top, st.size); } }
+    if (!top) top = styleOf(n, runs.find(r => a >= r.a && a <= r.b)?.st).size; // ligne vide : la taille de la lettre où elle se trouve
+    if (prevTop !== null) y += n.lh * (prevTop + top) / 2 + (desc - asc) * (prevTop - top) / 2; prevTop = top; // comme l'interligne du navigateur (même rendu qu'en écriture)
+    return { t: T.slice(a, b), w: x, y, top, segs };
+  });
 }
 function textBox(n, lines = textLines(n)) {
-  const w = n.bw || Math.max(1, ...lines.map(l => l.w));
+  const w = n.bw || Math.max(1, ...lines.map(l => l.w)), t0 = lines[0]?.top ?? n.size, last = lines.at(-1);
   const x = n.bw ? 0 : n.align === 'center' ? -w / 2 : n.align === 'right' ? -w : 0;
-  return { x, y: -n.size * 0.92, w, h: n.size * (0.92 + 0.26 + (lines.length - 1) * n.lh) };
+  return { x, y: -t0 * 0.92, w, h: (last?.y || 0) + (last?.top ?? n.size) * 0.26 + t0 * 0.92 };
 }
 const lineX = (n, l) => { const W = n.bw || 0; return n.align === 'center' ? (W - l.w) / 2 : n.align === 'right' ? W - l.w : 0; };
 function textBounds(n) {
