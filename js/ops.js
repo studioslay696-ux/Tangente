@@ -188,8 +188,21 @@ function removeSel() {
   ns.forEach(n => locate(n.id) && replaceNode(n.id)); prune(); S.sel.clear(); commit('Supprimer');
 }
 function prune(list = doc.nodes) { for (let i = list.length - 1; i >= 0; i--) if (list[i].children) { prune(list[i].children); if (!list[i].children.length && !list[i].box) { if (S.scope === list[i].id) S.scope = null; list.splice(i, 1); } } }
-let clip = [], clipDefs = null; // les symboles et motifs copiés suivent dans un autre document
-function copy() { const s = selected(); if (!s.length) return false; clip = clone(s); clipDefs = clone({ symbols: doc.symbols || [], patterns: doc.patterns || [], brushes: doc.brushes || [] }); if (doc.edit) for (const k of ['symbols', 'patterns']) clipDefs[k] = clipDefs[k].filter(d => d.id !== doc.edit.id); return true; }
+let clip = [], clipDefs = null, clipStamp = 0; // les symboles et motifs copiés suivent dans un autre document
+// Sélection directe avec une partie des points choisis : on copie seulement les segments entre ces points (des tracés ouverts)
+function pointsClip() {
+  if (S.tool !== 'direct' || !S.pts.size) return null; const out = [];
+  for (const n of editable()) n.subs.forEach((s, si) => {
+    const k = s.pts.map((_, i) => S.pts.has(pid(n, si, i))), m = s.pts.length; if (!k.some(Boolean) || k.every(Boolean)) return;
+    let start = k.findIndex((v, i) => v && !k[(i - 1 + m) % m]); if (!s.closed) start = 0;
+    let run = [];
+    const flush = () => { if (run.length > 1) { const pts = run.map(p => ({ ...p })); pts[0] = { ...pts[0], ix: 0, iy: 0 }; pts.at(-1).ox = pts.at(-1).oy = 0; out.push(mkPath([{ closed: false, pts }], [], clone(n.strokes?.length ? n.strokes : [newStroke()]), n.name + ' (extrait)')); } run = []; };
+    for (let j = 0; j < (s.closed ? m : m); j++) { const i = (start + j) % m; if (k[i]) run.push(s.pts[i]); else flush(); }
+    flush();
+  });
+  return out.length ? out : null;
+}
+function copy() { const part = pointsClip(), s = part || selected(); if (!s.length) return false; clip = clone(s); clipStamp = Date.now(); clipDefs = clone({ symbols: doc.symbols || [], patterns: doc.patterns || [], brushes: doc.brushes || [] }); if (doc.edit) for (const k of ['symbols', 'patterns']) clipDefs[k] = clipDefs[k].filter(d => d.id !== doc.edit.id); return true; }
 function paste(inPlace) {
   if (!clip.length) return; const c = freshAll(clone(clip));
   for (const k of ['symbols', 'patterns', 'brushes']) (clipDefs?.[k] || []).forEach(d => { if (JSON.stringify(c).includes(d.id) || clipDefs.symbols.concat(clipDefs.patterns).some(o => o !== d && JSON.stringify([o.nodes, o.variants]).includes(d.id))) { doc[k] ||= []; if (!doc[k].some(o => o.id === d.id)) doc[k].push(clone(d)); } });
@@ -273,7 +286,7 @@ const CMD = [
   C('export', 'Exporter…', () => openExport(), 'ctrl+shift+e'),
   C('print', 'Imprimer ou PDF…', () => printPdf(), 'ctrl+p'),
   C('undo', 'Annuler', undo, 'ctrl+z'), C('redo', 'Rétablir', redo, 'ctrl+shift+z'),
-  C('cut', 'Couper', () => { if (copy()) removeSel(); }, 'ctrl+x'), C('copy', 'Copier', copy, 'ctrl+c'),
+  C('cut', 'Couper', () => { if (!document.execCommand('cut') && copy()) removeSel(); }, 'ctrl+x'), C('copy', 'Copier', () => { if (!document.execCommand('copy')) copy(); }, 'ctrl+c'),
   C('paste', 'Coller', () => paste(), 'ctrl+v'), C('pastein', 'Coller sur place', () => paste(true), 'ctrl+shift+v'),
   C('dup', 'Dupliquer', () => duplicateSel(), 'ctrl+d'), C('del', 'Supprimer', removeSel, 'delete'),
   C('all', 'Tout sélectionner', () => { if (S.tool === 'direct' && editable().length) { editable().forEach(n => n.subs.forEach((s, si) => s.pts.forEach((_, i) => S.pts.add(pid(n, si, i))))); refresh(); } else setSel(scopeList().filter(n => !n.locked && !n.hidden).map(n => n.id)); }, 'ctrl+a'),
@@ -335,7 +348,7 @@ addEventListener('keydown', e => {
   if (k === 'enter' && e.target === document.body) { const n = selected()[0]; if (n?.type === 'text') editText(n); return; }
   if (k === 'backspace' && penSub()) { e.preventDefault(); const s = penSub(); s.pts.pop(); if (!s.pts.length) { removeEmpty(); } else autoSmooth(s); S.pts.clear(); commit('Retirer le dernier point'); return; }
   if (/^arrow/.test(k)) { if (e.target.getAttribute?.('role') === 'slider' || e.target.type === 'range') return; e.preventDefault(); const d = e.shiftKey ? 10 : 1; nudge(k === 'arrowleft' ? -d : k === 'arrowright' ? d : 0, k === 'arrowup' ? -d : k === 'arrowdown' ? d : 0); return; }
-  if (ctrl && k === 'v' && !e.shiftKey) return; // géré par l'événement « paste »
+  if (ctrl && !e.shiftKey && !e.altKey && ['v', 'c', 'x'].includes(k) && !window.getSelection()?.toString()) return; // gérés par les événements « paste », « copy » et « cut » (presse-papiers du système)
   const combo = (ctrl ? 'ctrl+' : '') + (e.altKey ? 'alt+' : '') + (e.shiftKey && !'[]{}+;.'.includes(k) ? 'shift+' : e.shiftKey && '{}[];.'.includes(k) ? 'shift+' : '') + ({ backspace: 'delete', '{': '[', '}': ']', '=': '+', '.': ';' }[k] || k);
   const c = CMD.find(q => q.key === combo) || (combo === 'ctrl+shift++' ? cmd('zoomin') : null);
   if (c) { e.preventDefault(); c.run(); return; }
@@ -347,7 +360,37 @@ addEventListener('keydown', e => {
 const removeEmpty = () => { const q = locate(pen.id); q.list.splice(q.i, 1); S.sel.clear(); pen = null; };
 addEventListener('keyup', e => { if (e.key === ' ') { keys.space = false; if (!panning) dessus.style.cursor = tools[S.tool].cursor; } });
 addEventListener('blur', () => { keys.space = false; });
-addEventListener('paste', e => { if (typing(e)) return; const f = [...(e.clipboardData?.files || [])]; if (f.length) { e.preventDefault(); f.forEach(importFile); } else paste(); });
+// Presse-papiers du système : ce qu'on copie dans Tangente y est mis (avec ses symboles, motifs et images), si bien qu'une
+// image copiée avant ne passe plus devant, et qu'on peut coller dans un autre onglet ou après avoir rechargé la page
+const CLIP_MIME = 'application/x-tangente';
+function clipOut(e, cut) {
+  if (typing(e) || document.body.classList.contains('mode-planche') || document.querySelector('dialog[open]') || window.getSelection()?.toString()) return;
+  if (!copy()) return; e.preventDefault();
+  const bms = {}; for (const id of bitmapIds({ nodes: clip, ...clipDefs })) { const c = bitmaps.get(id)?.canvas; if (c) bms[id] = c.toDataURL('image/png'); }
+  try { e.clipboardData.setData(CLIP_MIME, JSON.stringify({ stamp: clipStamp, clip, clipDefs, bms })); } catch {}
+  e.clipboardData.setData('text/plain', `Tangente : ${clip.length > 1 ? clip.length + ' objets' : '1 objet'}`);
+  if (cut && !pointsClip()) removeSel();
+}
+addEventListener('copy', e => clipOut(e, false));
+addEventListener('cut', e => clipOut(e, true));
+addEventListener('paste', async e => {
+  if (typing(e)) return;
+  const raw = e.clipboardData?.getData(CLIP_MIME);
+  if (raw) {
+    e.preventDefault(); let j; try { j = JSON.parse(raw); } catch { return; }
+    if (j.stamp !== clipStamp) { // copié dans un autre onglet (ou avant de recharger) : on reprend le contenu
+      clip = j.clip || []; clipDefs = j.clipDefs || null; clipStamp = j.stamp;
+      const miss = Object.entries(j.bms || {}).filter(([id]) => !bitmaps.has(id));
+      for (const [id, u] of miss) { const blob = await (await fetch(u)).blob(); bitmaps.set(id, { blob, canvas: null, used: 0 }); }
+      if (miss.length) await loadBitmaps({ nodes: clip, ...clipDefs });
+    }
+    paste(); return;
+  }
+  const f = [...(e.clipboardData?.files || [])]; if (f.length) { e.preventDefault(); f.forEach(f => importFile(f)); return; }
+  const t = e.clipboardData?.getData('text/plain')?.trim();
+  if (t && /^(<\?xml[^>]*>\s*)?<svg[\s>]/i.test(t)) { e.preventDefault(); try { importSvg(t, 'SVG collé'); } catch { toast('Ce SVG n’a pas pu être lu.'); } return; } // SVG copié depuis un autre logiciel
+  paste();
+});
 
 // ---------- Alléger le stockage ----------
 // Vide l'historique (sauf l'état actuel et les états épinglés), supprime la copie de secours du document précédent
