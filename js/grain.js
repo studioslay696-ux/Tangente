@@ -5,8 +5,8 @@
 
 MOD_FX.grain = 'Fumée / sable';
 ICO.m_grain = '<circle cx="5" cy="13" r="1"/><circle cx="8" cy="9" r="1"/><circle cx="11" cy="12" r="1"/><circle cx="13" cy="6" r="1"/><circle cx="15" cy="10" r="1"/><circle cx="9" cy="15" r=".8"/><circle cx="16" cy="14" r=".8"/><circle cx="6" cy="6" r=".8"/>';
-const GRAIN0 = { type: 'grain', on: true, force: 24, grain: 80, size: 1, base: 35, seed: 1, map: null };
-const grainOn = n => n.fx?.find(f => f.type === 'grain' && f.on !== false);
+const GRAIN0 = { type: 'grain', on: true, force: 24, grain: 80, size: 1, base: 0, seed: 1, map: null };
+const grainOn = n => n.fx?.find(f => f.type === 'grain' && f.on !== false && (f.base > 0 || f.map)); // sans peinture ni effet partout : l'objet reste tel quel
 const grainCache = new Map(); let grainLive = { id: null, t: 0 };
 
 // petit hasard répétable : même case, même tirage

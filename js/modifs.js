@@ -32,7 +32,7 @@ function modMenu(n, one, anchor) {
     vec && ['Tracé', 'zigzag', () => Object.entries(LPE).map(([k, d]) => item(d.name, () => edit('Ajouter : ' + d.name, q => { q.lpe = [...(q.lpe || []), { type: k, on: true, ...clone(d.d) }]; }, q => q.id === n.id), false, k))],
     path && ['Forme', 'cons', () => [item('Contraintes', () => edit('Ajouter : Contraintes', q => { q.consMod = true; }, q => q.id === n.id), n.cons?.length || n.consMod, 'cons')]],
     ['Aspect', 'asp', () => [item('Opacité et fusion', () => edit('Ajouter : Aspect', q => { q.asp = true; }), aspOn(n), 'asp')]],
-    fx && ['Effets', 'shadow', () => [item('Ombre portée', () => edit('Ajouter : Ombre portée', q => q.fx.push({ type: 'shadow', dx: 0, dy: 12, blur: 24, color: '#14202B', opacity: .35 })), false, 'shadow'), item('Fumée / sable', () => edit('Ajouter : Fumée / sable', q => q.fx.push(clone(GRAIN0))), false, 'grain'), item('Flou', () => edit('Ajouter : Flou', q => q.fx.push({ type: 'blur', blur: 6 })), false, 'blur')]],
+    fx && ['Effets', 'shadow', () => [item('Ombre portée', () => edit('Ajouter : Ombre portée', q => q.fx.push({ type: 'shadow', dx: 0, dy: 12, blur: 24, color: '#14202B', opacity: .35 })), false, 'shadow'), item('Fumée / sable', () => { edit('Ajouter : Fumée / sable', q => q.fx.push(clone(GRAIN0))); const q = nodeOf(n.id); if (q) grainPaintToggle(q, q.fx.length - 1); }, false, 'grain') /* l'objet ne bouge pas : l'effet vient là où le pinceau passe */, item('Flou', () => edit('Ajouter : Flou', q => q.fx.push({ type: 'blur', blur: 6 })), false, 'blur')]],
   ].filter(Boolean);
   let sub = null, cur = null, timer = 0;
   const shut = () => { clearTimeout(timer); sub?.remove(); sub = null; cur?.setAttribute('aria-expanded', 'false'); cur = null; };
