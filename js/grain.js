@@ -68,16 +68,18 @@ function grainSurface(n, f) { // la surface de peinture couvre l'objet et ses al
 let grainStroke = null;
 function grainDab(p) {
   const s = grainStroke; if (!s) return; const q = app(s.T, p), rad = S.grainBrush.size / 2 * s.k, x = s.x;
-  const gr = x.createRadialGradient(q.x, q.y, 0, q.x, q.y, rad); gr.addColorStop(0, `rgba(255,255,255,${S.grainBrush.force / 100})`); gr.addColorStop(1, 'rgba(255,255,255,0)');
-  x.fillStyle = gr; x.beginPath(); x.arc(q.x, q.y, rad, 0, 7); x.fill();
+  // la force est le niveau visé : chaque passage s'en rapproche un peu (0 % enlève l'effet peu à peu, Alt aussi)
+  const T = s.erase ? 0 : S.grainBrush.force / 100, a = .12;
+  const dab = (op, al) => { const gr = x.createRadialGradient(q.x, q.y, 0, q.x, q.y, rad); gr.addColorStop(0, `rgba(255,255,255,${al})`); gr.addColorStop(1, 'rgba(255,255,255,0)'); x.globalCompositeOperation = op; x.fillStyle = gr; x.beginPath(); x.arc(q.x, q.y, rad, 0, 7); x.fill(); };
+  dab('destination-out', a); if (T > 0) dab('lighter', a * T);
 }
 dessus.addEventListener('pointerdown', e => {
   if (!grainPaint || e.button !== 0) return;
   const n = nodeOf(grainPaint.id), f = n?.fx?.[grainPaint.i]; if (!f || f.type !== 'grain') { grainPaint = null; return; }
   e.stopImmediatePropagation(); e.preventDefault(); dessus.setPointerCapture(e.pointerId);
   const m = grainSurface(n, f), old = bitmaps.get(m.bmp).canvas, c = document.createElement('canvas'); c.width = old.width; c.height = old.height;
-  const x = c.getContext('2d'); x.drawImage(old, 0, 0); x.globalCompositeOperation = e.altKey ? 'destination-out' : 'source-over';
-  m.bmp = addBitmap(c); grainStroke = { x, T: toPx(m, c), k: c.width / m.w, last: toDoc(localPt(e)) };
+  const x = c.getContext('2d'); x.drawImage(old, 0, 0);
+  m.bmp = addBitmap(c); grainStroke = { x, erase: e.altKey || S.grainBrush.force <= 0, T: toPx(m, c), k: c.width / m.w, last: toDoc(localPt(e)) };
   grainDab(grainStroke.last); grainLive = { id: n.id, t: Date.now() }; refresh();
 }, true);
 dessus.addEventListener('pointermove', e => {
@@ -90,7 +92,7 @@ dessus.addEventListener('pointermove', e => {
   }
   refresh({ ui: false });
 }, true);
-const grainUp = e => { if (!grainStroke) return; e.stopImmediatePropagation(); grainStroke = null; grainLive = { id: null, t: 0 }; commit(e.altKey ? 'Retirer de l’effet' : 'Peindre l’effet'); };
+const grainUp = e => { if (!grainStroke) return; e.stopImmediatePropagation(); grainStroke = null; grainLive = { id: null, t: 0 }; commit(e.altKey || S.grainBrush.force <= 0 ? 'Retirer de l’effet' : 'Peindre l’effet'); };
 dessus.addEventListener('pointerup', grainUp, true);
 dessus.addEventListener('pointercancel', grainUp, true);
 addEventListener('keydown', e => { if (grainPaint && e.key === 'Escape') { e.stopImmediatePropagation(); grainPaintToggle(nodeOf(grainPaint.id) || { id: null }, grainPaint.i); } }, true);
@@ -109,7 +111,7 @@ function grainBody(n, f, i) {
     num('Taille du grain', f.size, e('size'), { min: .5, max: 12, step: .5, unit: ' px', key: 'gs' + i }),
     num('Effet partout', f.base, e('base'), { min: 0, max: 100, unit: ' %', key: 'gb' + i, title: 'Force de l’effet sur tout l’objet, avant le pinceau' }),
     el('button', { type: 'button', class: 'btn large', 'aria-pressed': String(on), onclick: () => grainPaintToggle(n, i) }, on ? 'Terminer la peinture' : 'Peindre l’effet'),
-    on && [num('Pinceau', S.grainBrush.size, v => { S.grainBrush.size = Math.max(2, v); refresh({ ui: false }); }, { min: 2, max: 2000, unit: ' px', key: 'gps' }), num('Force', S.grainBrush.force, v => { S.grainBrush.force = clamp(v, 1, 100); }, { min: 1, max: 100, unit: ' %', key: 'gpf' }), el('p', { class: 'vide large', style: 'margin:0' }, 'Alt + peindre : retirer de l’effet.')],
+    on && [num('Pinceau', S.grainBrush.size, v => { S.grainBrush.size = Math.max(2, v); refresh({ ui: false }); }, { min: 2, max: 2000, unit: ' px', key: 'gps' }), num('Force', S.grainBrush.force, v => { S.grainBrush.force = clamp(v, 0, 100); }, { min: 0, max: 100, title: 'Le niveau d’effet vers lequel le pinceau va ; 0 % : l’enlève peu à peu', unit: ' %', key: 'gpf' }), el('p', { class: 'vide large', style: 'margin:0' }, 'Le pinceau rapproche l’effet de sa force à chaque passage. 0 % ou Alt : l’enlever peu à peu.')],
     f.map && el('button', { type: 'button', class: 'btn', onclick: () => edit('Effacer la peinture', q => { if (q.fx[i]) q.fx[i].map = null; }) }, 'Effacer la peinture'),
     el('button', { type: 'button', class: 'btn', title: 'Un autre tirage des grains', onclick: () => e('seed', 'Autre tirage')((f.seed || 1) + 1) }, 'Autre tirage'));
 }
