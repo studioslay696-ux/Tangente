@@ -265,7 +265,7 @@ const ask = (label, val, fn) => { const d = $('#demande'); d.querySelector('labe
 const C = (id, label, run, key = '') => ({ id, label, run, key });
 const CMD = [
   C('new', 'Nouveau document', () => $('#nouveau').showModal()),
-  C('open', 'Ouvrir ou importer…', () => $('#fichier').click(), 'ctrl+o'),
+  C('open', 'Ouvrir un document…', () => $('#fichier').click(), 'ctrl+o'), C('import', 'Importer (images, SVG, PSD, polices)…', () => $('#importer').click(), 'ctrl+shift+i'),
   C('prev', 'Rouvrir le document précédent', () => reopenPrevious()),
   C('save', 'Enregistrer le fichier', () => saveFile(), 'ctrl+s'), C('compact', 'Alléger le stockage…', () => compactStorage()),
   C('export', 'Exporter…', () => openExport(), 'ctrl+shift+e'),
@@ -310,7 +310,7 @@ function unhideAll() {
   if (!k) { toast('Rien de masqué'); return; } commit('Tout réafficher'); toast(k > 1 ? `${k} objets réaffichés` : '1 objet réaffiché');
 }
 const MENUS = {
-  Fichier: ['new', 'open', 'prev', 'save', 'compact', '-', 'capture', 'material', '-', 'export', 'toboard', 'print', 'verify'],
+  Fichier: ['new', 'open', 'prev', 'save', 'compact', '-', 'import', 'capture', 'material', '-', 'export', 'toboard', 'print', 'verify'],
   Édition: ['undo', 'redo', '-', 'cut', 'copy', 'paste', 'pastein', 'dup', 'del', '-', 'all', 'samefill', 'samestroke'],
   Objet: ['group', 'ungroup', 'clip', '-', 'symbol', 'symedit', 'symdetach', 'pattern', 'editdone', '-', 'brushart', 'brushpat', 'brushsca', '-', 'blend', 'contrast', '-', 'front', 'fwd', 'bwd', 'back', '-', 'rotr', 'rotl', 'fliph', 'flipv', '-', 'radial', 'mirror', 'grid', '-', 'textpath', 'outtext', 'outkeep', 'raster'],
   Tracé: ['union', 'subtract', 'intersect', 'exclude', '-', 'flatten', 'outline', 'offset', '-', 'simplify', 'join', 'unjoin', 'reverse', '-', 'lpeapply'],

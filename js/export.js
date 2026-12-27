@@ -123,10 +123,14 @@ async function saveFile() {
   download(new Blob([JSON.stringify({ format: 'tangente', version: 1, history: histData(), bitmaps: out, fonts: packFonts() })], { type: 'application/json' }), slug(doc.name) + '.tangente'); toast('Fichier enregistré avec tout son historique');
 }
 const validDoc = d => d && Array.isArray(d.boards) && d.boards.length && Array.isArray(d.nodes) && Array.isArray(d.swatches) && Array.isArray(d.guides);
-async function importFile(file) {
-  const ext = file.name.split('.').pop().toLowerCase();
+// mode 'open' : Fichier › Ouvrir (un document Tangente remplace l'actuel) ; 'import' : Fichier › Importer (ajoute au document) ;
+// sans mode (glisser-déposer, coller) : on devine d'après le fichier
+async function importFile(file, mode) {
+  const ext = file.name.split('.').pop().toLowerCase(), isDoc = ext === 'tangente' || ext === 'json';
+  if (mode === 'open' && !isDoc) { toast(`${file.name} n’est pas un document Tangente. Pour l’ajouter au dessin, utilise Fichier › Importer (Ctrl+Maj+I).`); return; }
+  if (mode === 'import' && isDoc) { toast(`${file.name} est un document Tangente : ouvre-le avec Fichier › Ouvrir (Ctrl+O).`); return; }
   try {
-    if (ext === 'tangente' || ext === 'json') {
+    if (isDoc) {
       const j = JSON.parse(await file.text()); if (j.format !== 'tangente' || !validDoc(j.history?.nodes?.[j.history.cur]?.doc)) throw 0;
       const bm = await Promise.all(Object.entries(j.bitmaps || {}).filter(([, u]) => /^data:image\/png;base64,/.test(u)).map(async ([id, u]) => [id, new Blob([Uint8Array.from(atob(u.split(',')[1]), c => c.charCodeAt(0))], { type: 'image/png' })]));
       await unpackFonts(j.fonts); await backup(); await openData(j.history, bm); saveSoon(); fitAll(); toast(`${doc.name} ouvert`); return;
@@ -136,7 +140,7 @@ async function importFile(file) {
     if (ext === 'svg' || file.type === 'image/svg+xml') { importSvg(await file.text(), file.name.replace(/\.svg$/i, '')); return; }
     const c = await blobCanvas(file), b = doc.boards[0], k = Math.min(1, b.w / c.width, b.h / c.height), w = c.width * k, h = c.height * k;
     const n = addNode(mkPixel(addBitmap(c), w, h, mTrans(b.x + (b.w - w) / 2, b.y + (b.h - h) / 2), file.name.replace(/\.\w+$/, '') || 'Image')); S.sel = new Set([n.id]); setTool('select'); commit('Importer une image');
-  } catch { toast(`Impossible de lire ${file.name}. Formats acceptés : .tangente, PSD, SVG, PNG, JPEG, WebP, et les polices TTF, OTF, WOFF, WOFF2.`); }
+  } catch { toast(isDoc ? `Impossible d’ouvrir ${file.name} : ce n’est pas un document Tangente valide.` : `Impossible d’importer ${file.name}. Formats acceptés : PSD, SVG, PNG, JPEG, WebP, et les polices TTF, OTF, WOFF, WOFF2.`); }
 }
 function importSvg(txt, name) {
   const root = paper.project.importSVG(txt, { insert: false, expandShapes: true, applyMatrix: true }); if (!root) throw 0;
@@ -163,7 +167,8 @@ function importSvg(txt, name) {
   const n = go(root); if (!n) throw 0; n.name = name || n.name; const b = bounds(n), a = doc.boards[0]; if (!hitsBox(b, a)) transform(n, mTrans(a.x - b.x, a.y - b.y));
   addNode(n); S.sel = new Set([n.id]); setTool('select'); commit('Importer un SVG');
 }
-$('#fichier').addEventListener('change', e => { [...e.target.files].forEach(importFile); e.target.value = ''; });
+$('#fichier').addEventListener('change', e => { const f = e.target.files[0]; if (f) importFile(f, 'open'); e.target.value = ''; });
+$('#importer').addEventListener('change', e => { [...e.target.files].forEach(f => importFile(f, 'import')); e.target.value = ''; });
 scene.addEventListener('dragover', e => e.preventDefault());
 scene.addEventListener('drop', e => { e.preventDefault(); [...e.dataTransfer.files].forEach(importFile); });
 
