@@ -128,11 +128,11 @@ const validDoc = d => d && Array.isArray(d.boards) && d.boards.length && Array.i
 async function importFile(file, mode) {
   const ext = file.name.split('.').pop().toLowerCase(), isDoc = ext === 'tangente' || ext === 'json';
   if (mode === 'open' && !isDoc) { toast(`${file.name} n’est pas un document Tangente. Pour l’ajouter au dessin, utilise Fichier › Importer (Ctrl+Maj+I).`); return; }
-  if (mode === 'import' && isDoc) { toast(`${file.name} est un document Tangente : ouvre-le avec Fichier › Ouvrir (Ctrl+O).`); return; }
   try {
     if (isDoc) {
       const j = JSON.parse(await file.text()); if (j.format !== 'tangente' || !validDoc(j.history?.nodes?.[j.history.cur]?.doc)) throw 0;
       const bm = await Promise.all(Object.entries(j.bitmaps || {}).filter(([, u]) => /^data:image\/png;base64,/.test(u)).map(async ([id, u]) => [id, new Blob([Uint8Array.from(atob(u.split(',')[1]), c => c.charCodeAt(0))], { type: 'image/png' })]));
+      if (mode === 'import') { await unpackFonts(j.fonts); await mergeTangente(j.history.nodes[j.history.cur].doc, bm, file.name.replace(/\.\w+$/, '')); return; }
       await unpackFonts(j.fonts); await backup(); await openData(j.history, bm); saveSoon(); fitAll(); toast(`${doc.name} ouvert`); return;
     }
     if (FONT_EXT.includes(ext)) { await importFontFile(file); return; }
@@ -141,6 +141,30 @@ async function importFile(file, mode) {
     const c = await blobCanvas(file), b = doc.boards[0], k = Math.min(1, b.w / c.width, b.h / c.height), w = c.width * k, h = c.height * k;
     const n = addNode(mkPixel(addBitmap(c), w, h, mTrans(b.x + (b.w - w) / 2, b.y + (b.h - h) / 2), file.name.replace(/\.\w+$/, '') || 'Image')); S.sel = new Set([n.id]); setTool('select'); commit('Importer une image');
   } catch { toast(isDoc ? `Impossible d’ouvrir ${file.name} : ce n’est pas un document Tangente valide.` : `Impossible d’importer ${file.name}. Formats acceptés : PSD, SVG, PNG, JPEG, WebP, et les polices TTF, OTF, WOFF, WOFF2.`); }
+}
+// Importer un document Tangente dans le document ouvert : ses dessins arrivent groupés sur le plan de travail actuel,
+// avec ses symboles, motifs, formes de pinceau, nuances et images. Tous les identifiants sont renouvelés,
+// pour qu'importer deux fois le même fichier ne mélange rien.
+async function mergeTangente(src, bms, name) {
+  let d = clone(src);
+  if (d.edit) { // enregistré pendant l'édition d'un symbole ou d'un motif : on remet le maître à sa place
+    const e = d.edit, def = (e.kind === 'symbol' ? d.symbols : d.patterns)?.find(q => q.id === e.id), t = e.vid ? def?.variants?.find(v => v.id === e.vid) : def;
+    if (t) t.nodes = d.nodes; d.nodes = e.nodes; d.boards = e.boards; d.guides = e.guides; delete d.edit;
+  }
+  if (!d.nodes?.length && !d.symbols?.length && !d.patterns?.length) { toast(`${name} est vide.`); return; }
+  const ids = new Set(bms.map(([id]) => id)), walk = v => { if (Array.isArray(v)) v.forEach(walk); else if (v && typeof v === 'object') { if (typeof v.id === 'string') ids.add(v.id); Object.values(v).forEach(walk); } };
+  walk([d.nodes, d.symbols, d.patterns, d.brushes]);
+  const map = new Map([...ids].map(id => [id, uid()])), re = v => Array.isArray(v) ? v.map(re) : v && typeof v === 'object' ? Object.fromEntries(Object.entries(v).map(([k, x]) => [k, re(x)])) : typeof v === 'string' && map.has(v) ? map.get(v) : v;
+  d = { ...d, nodes: re(d.nodes || []), symbols: re(d.symbols || []), patterns: re(d.patterns || []), brushes: re(d.brushes || []) };
+  if (doc.edit) exitEdit();
+  bms.forEach(([id, blob]) => bitmaps.set(map.get(id), { blob, canvas: null, used: 0 }));
+  for (const k of ['symbols', 'patterns', 'brushes']) if (d[k].length) doc[k] = [...(doc[k] || []), ...d[k]];
+  const have = new Set(doc.swatches.map(s => s.c)); (d.swatches || []).forEach(s => { if (!have.has(s.c)) { doc.swatches.push(s); have.add(s.c); } });
+  await loadBitmaps(doc);
+  if (!d.nodes.length) { commit('Importer un document'); toast(`${name} : symboles et motifs ajoutés`); return; }
+  const n = d.nodes.length > 1 ? mkGroup(d.nodes, name) : d.nodes[0], from = d.boards?.[0], to = doc.boards[0];
+  if (from && to) transform(n, mTrans(to.x - from.x, to.y - from.y));
+  addNode(n); S.sel = new Set([n.id]); S.scope = null; setTool('select'); commit('Importer un document'); toast(`${name} importé dans ce document`);
 }
 function importSvg(txt, name) {
   const root = paper.project.importSVG(txt, { insert: false, expandShapes: true, applyMatrix: true }); if (!root) throw 0;
