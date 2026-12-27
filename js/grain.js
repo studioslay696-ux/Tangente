@@ -56,7 +56,7 @@ let grainMouse = null;
 S.grainBrush = { size: 80, force: 35 };
 function grainPaintToggle(n, i) {
   if (grainPaint?.id === n.id && grainPaint.i === i) { grainPaint = null; dessus.style.cursor = tools[S.tool].cursor; hint(); }
-  else { grainPaint = { id: n.id, i }; dessus.style.cursor = 'crosshair'; hint('Peins l’effet sur l’objet. Alt : en retirer. Échap ou le bouton : terminer.'); }
+  else { grainPaint = { id: n.id, i }; dessus.style.cursor = 'crosshair'; hint('Peins l’effet sur l’objet. Alt : en retirer. Alt + molette : force, Ctrl + molette : taille. Échap : terminer.'); }
   renderUI(); refresh();
 }
 function grainSurface(n, f) { // la surface de peinture couvre l'objet et ses alentours
@@ -111,7 +111,16 @@ function grainBody(n, f, i) {
     num('Taille du grain', f.size, e('size'), { min: .5, max: 12, step: .5, unit: ' px', key: 'gs' + i }),
     num('Effet partout', f.base, e('base'), { min: 0, max: 100, unit: ' %', key: 'gb' + i, title: 'Force de l’effet sur tout l’objet, avant le pinceau' }),
     el('button', { type: 'button', class: 'btn large', 'aria-pressed': String(on), onclick: () => grainPaintToggle(n, i) }, on ? 'Terminer la peinture' : 'Peindre l’effet'),
-    on && [num('Pinceau', S.grainBrush.size, v => { S.grainBrush.size = Math.max(2, v); refresh({ ui: false }); }, { min: 2, max: 2000, unit: ' px', key: 'gps' }), num('Force', S.grainBrush.force, v => { S.grainBrush.force = clamp(v, 0, 100); }, { min: 0, max: 100, title: 'Le niveau d’effet vers lequel le pinceau va ; 0 % : l’enlève peu à peu', unit: ' %', key: 'gpf' }), el('p', { class: 'vide large', style: 'margin:0' }, 'Le pinceau rapproche l’effet de sa force à chaque passage. 0 % ou Alt : l’enlever peu à peu.')],
+    on && [num('Pinceau', S.grainBrush.size, v => { S.grainBrush.size = Math.max(2, v); refresh({ ui: false }); }, { min: 2, max: 2000, unit: ' px', key: 'gps' }), num('Force', S.grainBrush.force, v => { S.grainBrush.force = clamp(v, 0, 100); }, { min: 0, max: 100, title: 'Le niveau d’effet vers lequel le pinceau va ; 0 % : l’enlève peu à peu', unit: ' %', key: 'gpf' }), el('p', { class: 'vide large', style: 'margin:0' }, 'Le pinceau rapproche l’effet de sa force à chaque passage. 0 % ou Alt : l’enlever peu à peu. Alt + molette : force ; Ctrl + molette : taille.')],
     f.map && el('button', { type: 'button', class: 'btn', onclick: () => edit('Effacer la peinture', q => { if (q.fx[i]) q.fx[i].map = null; }) }, 'Effacer la peinture'),
     el('button', { type: 'button', class: 'btn', title: 'Un autre tirage des grains', onclick: () => e('seed', 'Autre tirage')((f.seed || 1) + 1) }, 'Autre tirage'));
 }
+// Molette pendant la peinture : Alt règle la force, Ctrl la taille du pinceau
+scene.addEventListener('wheel', e => {
+  if (!grainPaint || !(e.altKey || e.ctrlKey || e.metaKey)) return;
+  e.preventDefault(); e.stopImmediatePropagation();
+  const up = e.deltaY < 0, B = S.grainBrush;
+  if (e.altKey) { B.force = clamp(Math.round(B.force / 5) * 5 + (up ? 5 : -5), 0, 100); hint(`Force du pinceau : ${B.force} %`); }
+  else { B.size = clamp(Math.round(B.size * (up ? 1.12 : 1 / 1.12)), 2, 2000); hint(`Taille du pinceau : ${B.size} px`); }
+  refresh();
+}, { capture: true, passive: false });
