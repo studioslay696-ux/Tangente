@@ -45,6 +45,8 @@ function ungroup() {
   gs.forEach(g => {
     let out = g.children;
     if (g.type === 'group' && g.rep) out = repMats(g).flatMap((M, i) => g.children.map(c => { const k = i ? freshIds(clone(c)) : c; transform(k, M); return k; }));
+    // symétrie vivante : un tracé dont un bout touche l'axe est soudé à son reflet (un seul point au raccord)
+    if (g.type === 'group' && g.rep?.mode === 'mirror') { const n = g.children.length; out = out.filter((c, i) => { if (i < n) { const k = out[i + n]; if (c.type === 'path' && k?.type === 'path' && !c.lpe?.length && !k.lpe?.length) { const w = weldSubs([...c.subs, ...k.subs], .5); if (w.length < c.subs.length + k.subs.length) { c.subs = w; out[i + n] = null; } } } return !!c; }); }
     replaceNode(g.id, ...out); ids.push(...out.map(n => n.id));
   });
   S.sel = new Set(ids); commit('Dégrouper');

@@ -35,10 +35,7 @@ const LPE = {
     return e.fuse && allClosed(subs) ? boolSubs(out.map(q => ({ subs: q, rule: 'nonzero' })), 'union') : out.flat(); },
     ui: (e, set) => [num('Nombre', e.count, v => set({ count: clamp(Math.round(v), 1, 500) }), { min: 1, max: 500, key: 'lc' }), num('Rotation', -e.angle, v => set({ angle: -v }), { unit: '°', key: 'la' }), num('Décalage X', e.dx, v => set({ dx: v }), { key: 'lx' }), num('Décalage Y', e.dy, v => set({ dy: v }), { key: 'ly' }), num('Échelle', e.scale, v => set({ scale: Math.max(1, v) }), { min: 1, max: 1000, unit: ' %', key: 'ls' }), lpeCheck('Fusionner', e.fuse, v => set({ fuse: v }))] },
   mirror: { name: 'Symétrie', d: { axis: 'v', at: 'edge', fuse: true }, run: (subs, e) => {
-    const b = subsBounds(subs); if (!b) return subs; const out = [subs], flip = (list, deg, c) => mapSubs(list, mMirror(deg, c)).map(reverseCopy);
-    const lap = e.fuse ? .05 : 0, cx = e.at === 'edge' ? b.x + b.w - lap : b.x + b.w / 2, cy = e.at === 'edge' ? b.y + b.h - lap : b.y + b.h / 2; // léger chevauchement pour que l'union soude les deux moitiés
-    if (e.axis !== 'h') out.push(flip(subs, 90, { x: cx, y: 0 })); if (e.axis !== 'v') out.push(...out.map(q => flip(q, 0, { x: 0, y: cy })));
-    return e.fuse && allClosed(subs) ? boolSubs(out.map(q => ({ subs: q, rule: 'nonzero' })), 'union') : out.flat(); },
+    let cur = subs; if (e.axis !== 'h') cur = mirrorOnce(cur, 'x', e); if (e.axis !== 'v') cur = mirrorOnce(cur, 'y', e); return cur; },
     ui: (e, set) => [pick('Axe', e.axis, [['v', 'Vertical'], ['h', 'Horizontal'], ['both', 'Les deux']], v => set({ axis: v })), pick('Position', e.at, [['edge', 'Sur le bord'], ['center', 'Au centre']], v => set({ at: v })), lpeCheck('Fusionner', e.fuse, v => set({ fuse: v }))] },
   warp: { name: 'Déformation', d: { style: 'arch', bend: 30 }, run: (subs, e) => {
     const b0 = subsBounds(subs); if (!b0 || !b0.w) return subs; const b = { ...b0, h: b0.h || b0.w / 4 }, k = e.bend / 100, cx = b.x + b.w / 2, cy = b0.y + b0.h / 2; // un trait plat ondule quand même
@@ -52,6 +49,66 @@ const LPE = {
     ui: (e, set) => [pick('Style', e.style, [['arch', 'Arche'], ['bulge', 'Renflement'], ['wave', 'Vague'], ['twist', 'Torsion'], ['persp', 'Perspective']], v => set({ style: v })), num('Courbure', e.bend, v => set({ bend: clamp(v, -100, 100) }), { min: -100, max: 100, unit: ' %', key: 'lb' })] },
 };
 const reverseCopy = s => { const q = clone(s); reverseSub(q); return q; };
+// Une symétrie sur un axe (x : axe vertical, y : axe horizontal). Un tracé ouvert dont un bout touche l'axe est raccordé
+// à son reflet ; une forme fermée posée contre l'axe (deux points dessus, reliés le long de l'axe) devient une seule forme,
+// son contour puis celui du reflet. Dans les deux cas, un seul point au raccord. Le reste passe par l'union (Fusionner).
+function mirrorOnce(subs, ax, e) {
+  const b = subsBounds(subs); if (!b) return subs;
+  const c = e.at === 'edge' ? (ax === 'x' ? b.x + b.w : b.y + b.h) : (ax === 'x' ? b.x + b.w / 2 : b.y + b.h / 2), tol = .5;
+  const flip = (list, at) => mapSubs(list, ax === 'x' ? mMirror(90, { x: at, y: 0 }) : mMirror(0, { x: 0, y: at })).map(reverseCopy);
+  const on = p => Math.abs((ax === 'x' ? p.x : p.y) - c) <= tol, along = (p, q) => on(p) && on(q) && Math.abs(ax === 'x' ? p.ox : p.oy) < tol && Math.abs(ax === 'x' ? q.ix : q.iy) < tol;
+  const direct = [], rest = [];
+  for (const s of subs) {
+    const n = s.pts.length, k = s.closed ? s.pts.map((p, i) => on(p) && along(p, s.pts[(i + 1) % n]) ? i : -1).filter(i => i >= 0) : [];
+    if (s.closed && n > 2 && k.length === 1) { // on ouvre la forme sur son bord posé contre l'axe
+      const i = k[0], pts = [...s.pts.slice(i + 1), ...s.pts.slice(0, i + 1)].map(p => ({ ...p }));
+      pts[0] = { ...pts[0], ix: 0, iy: 0 }; pts[n - 1] = { ...pts[n - 1], ox: 0, oy: 0 }; direct.push({ closed: false, pts });
+    } else if (!s.closed && (on(s.pts[0]) || on(s.pts.at(-1)))) direct.push(s);
+    else rest.push(s);
+  }
+  const out = direct.length ? weldSubs([...direct, ...flip(direct, c)], tol) : [];
+  if (rest.length) {
+    if (e.fuse && allClosed(rest)) { const lap = e.at === 'edge' ? .05 : 0; out.push(...weldSubs(boolSubs([{ subs: rest, rule: 'nonzero' }, { subs: flip(rest, c - lap), rule: 'nonzero' }], 'union'), tol)); } // léger chevauchement pour que l'union soude les deux moitiés
+    else out.push(...rest, ...flip(rest, c));
+  }
+  return out;
+}
+// Soudure : là où deux points se touchent (bord de la symétrie), on n'en garde qu'un, au milieu.
+// Il prend la poignée d'entrée du premier et celle de sortie du second ; si elles sont presque dans le prolongement
+// l'une de l'autre, on les aligne (point lisse, sans cassure). Sinon le coin reste un coin (pointe d'un cœur).
+function weldPt(p, q) {
+  const r = { ...p, x: (p.x + q.x) / 2, y: (p.y + q.y) / 2, ox: q.ox, oy: q.oy, k: 'c' };
+  const li = Math.hypot(r.ix, r.iy), lo = Math.hypot(r.ox, r.oy);
+  if (li > 1e-6 && lo > 1e-6) {
+    const ux = r.ox / lo - r.ix / li, uy = r.oy / lo - r.iy / li, lu = Math.hypot(ux, uy), cos = (-r.ix * r.ox - r.iy * r.oy) / (li * lo);
+    if (lu > 1e-9 && cos > Math.cos(25 * Math.PI / 180)) { const dx = ux / lu, dy = uy / lu; r.ix = -dx * li; r.iy = -dy * li; r.ox = dx * lo; r.oy = dy * lo; r.k = 'a'; }
+  }
+  return r;
+}
+function weldSubs(subs, tol) {
+  const near = (a, b) => Math.hypot(a.x - b.x, a.y - b.y) <= tol;
+  let list = subs.map(s => ({ closed: s.closed, pts: s.pts.map(p => ({ ...p })) })).filter(s => s.pts.length);
+  // tracés ouverts : on raccorde bout à bout ceux qui se touchent
+  for (let again = true; again;) {
+    again = false;
+    for (let i = 0; i < list.length && !again; i++) for (let j = 0; j < list.length && !again; j++) {
+      const A = list[i], B = list[j]; if (A.closed || B.closed || i === j) continue;
+      if (near(A.pts.at(-1), B.pts[0]) || near(A.pts.at(-1), B.pts.at(-1)) || near(A.pts[0], B.pts[0]) || near(A.pts[0], B.pts.at(-1))) {
+        if (near(A.pts[0], B.pts[0]) || near(A.pts[0], B.pts.at(-1))) reverseSub(A);
+        if (!near(A.pts.at(-1), B.pts[0])) reverseSub(B);
+        A.pts = [...A.pts.slice(0, -1), weldPt(A.pts.at(-1), B.pts[0]), ...B.pts.slice(1)]; list.splice(j, 1); again = true;
+      }
+    }
+  }
+  return list.map(s => {
+    let pts = s.pts, closed = s.closed;
+    if (!closed && pts.length > 2 && near(pts[0], pts.at(-1))) { pts = [weldPt(pts.at(-1), pts[0]), ...pts.slice(1, -1)]; closed = true; } // les deux bouts se rejoignent : forme fermée
+    const out = [];
+    for (const p of pts) { const q = out.at(-1); if (q && near(q, p)) out[out.length - 1] = weldPt(q, p); else out.push(p); }
+    if (closed && out.length > 2 && near(out.at(-1), out[0])) out[0] = weldPt(out.pop(), out[0]);
+    return { closed, pts: out };
+  });
+}
 const lpeCheck = (label, v, fn) => el('label', { class: 'case' }, el('input', { type: 'checkbox', checked: !!v, onchange: e => fn(e.target.checked) }), label);
 
 const lpeCache = new Map();
