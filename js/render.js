@@ -17,7 +17,7 @@ const adjCss = a => {
   if (v.invert) o.push(`invert(${v.invert}%)`);
   return o.join(' ');
 };
-const fxCss = (fx, k) => (fx || []).filter(f => f.on !== false).map(f => f.type === 'blur' ? `blur(${f.blur * k}px)`
+const fxCss = (fx, k) => (fx || []).filter(f => f.on !== false && (f.type === 'blur' || f.type === 'shadow')).map(f => f.type === 'blur' ? `blur(${f.blur * k}px)`
   : `drop-shadow(${f.dx * k}px ${f.dy * k}px ${f.blur * k / 2}px ${rgba(col(f.color), f.opacity)})`).join(' ');
 
 // Dégradé : positions relatives à la boîte locale de l'objet
@@ -114,6 +114,7 @@ function drawNode(ctx, n, k) {
     ctx.drawImage(x.canvas, 0, 0); ctx.restore(); pool.push(x.canvas);
     return;
   }
+  const gr = typeof grainOn === 'function' && grainOn(n); if (gr) { drawGrain(ctx, n, k, gr); return; } // Fumée / sable : l'objet passe en grains
   const fx = fxCss(n.fx, k), paints = n.fills ? n.fills.filter(isOn).length + n.strokes.filter(isOn).length : n.type === 'pixel' ? 1 : 9;
   if (masked || ((n.opacity < 1 || n.blend !== 'normal' || fx) && (paints > 1 || fx))) {
     const x = tempLayer(ctx); drawBody(x, n, k); if (masked) maskOut(x, n.mask, k); dropLayer(ctx, x, n.opacity, n.blend, fx); return;

@@ -32,7 +32,7 @@ function modMenu(n, one, anchor) {
     vec && ['Tracé', 'zigzag', () => Object.entries(LPE).map(([k, d]) => item(d.name, () => edit('Ajouter : ' + d.name, q => { q.lpe = [...(q.lpe || []), { type: k, on: true, ...clone(d.d) }]; }, q => q.id === n.id), false, k))],
     path && ['Forme', 'cons', () => [item('Contraintes', () => edit('Ajouter : Contraintes', q => { q.consMod = true; }, q => q.id === n.id), n.cons?.length || n.consMod, 'cons')]],
     ['Aspect', 'asp', () => [item('Opacité et fusion', () => edit('Ajouter : Aspect', q => { q.asp = true; }), aspOn(n), 'asp')]],
-    fx && ['Effets', 'shadow', () => [item('Ombre portée', () => edit('Ajouter : Ombre portée', q => q.fx.push({ type: 'shadow', dx: 0, dy: 12, blur: 24, color: '#14202B', opacity: .35 })), false, 'shadow'), item('Flou', () => edit('Ajouter : Flou', q => q.fx.push({ type: 'blur', blur: 6 })), false, 'blur')]],
+    fx && ['Effets', 'shadow', () => [item('Ombre portée', () => edit('Ajouter : Ombre portée', q => q.fx.push({ type: 'shadow', dx: 0, dy: 12, blur: 24, color: '#14202B', opacity: .35 })), false, 'shadow'), item('Fumée / sable', () => edit('Ajouter : Fumée / sable', q => q.fx.push(clone(GRAIN0))), false, 'grain'), item('Flou', () => edit('Ajouter : Flou', q => q.fx.push({ type: 'blur', blur: 6 })), false, 'blur')]],
   ].filter(Boolean);
   let sub = null, cur = null, timer = 0;
   const shut = () => { clearTimeout(timer); sub?.remove(); sub = null; cur?.setAttribute('aria-expanded', 'false'); cur = null; };
@@ -115,7 +115,7 @@ function modPanel(n, one) {
       up: i > 0 && (() => mv(i - 1)), down: i < F.length - 1 && (() => mv(i + 1)),
       dup: () => edit('Dupliquer : ' + name, q => { if (q.fx[i]) q.fx.splice(i + 1, 0, clone(q.fx[i])); }), remove: () => edit('Retirer : ' + name, q => q.fx.splice(i, 1)),
       apply: () => fxApply(i, f.type),
-    }, el('div', { class: 'grille' }, f.type === 'shadow' && el('div', { class: 'large peinture' }, chip({ type: 'solid', color: f.color, opacity: 1 }, 'Couleur de l’ombre', a => openPicker(a, { list: () => sels().map(q => q.fx[i]).filter(q => q?.color), done: () => commit('Couleur de l’ombre', 'fxc') })), el('span', { class: 'quoi' }, 'Couleur')),
+    }, f.type === 'grain' ? grainBody(n, f, i) : el('div', { class: 'grille' }, f.type === 'shadow' && el('div', { class: 'large peinture' }, chip({ type: 'solid', color: f.color, opacity: 1 }, 'Couleur de l’ombre', a => openPicker(a, { list: () => sels().map(q => q.fx[i]).filter(q => q?.color), done: () => commit('Couleur de l’ombre', 'fxc') })), el('span', { class: 'quoi' }, 'Couleur')),
       num('Flou', f.blur, e('blur'), { min: 0, max: 500, key: 'fb' + i }), f.type === 'shadow' && [num('Opacité', f.opacity * 100, v => e('opacity')(v / 100), { min: 0, max: 100, unit: ' %', key: 'fo' + i }), num('X', f.dx, e('dx'), { key: 'fx' + i }), num('Y', f.dy, e('dy'), { key: 'fy' + i })])));
   });
   const add = ev => modMenu(n, one, ev.currentTarget);
@@ -136,7 +136,7 @@ function lpeApplyOne(id, i) {
 function modRaster(n, fx, extra) {
   const keep = n.fx; n.fx = fx;
   try {
-    const pad = Math.ceil(Math.max(2, extra, ...leaves([n]).flatMap(q => (q.strokes || []).map(s => strokeMax(s) * 2)), ...fx.map(f => 2 * f.blur + Math.abs(f.dx || 0) + Math.abs(f.dy || 0)))), b0 = bounds(n);
+    const pad = Math.ceil(Math.max(2, extra, ...leaves([n]).flatMap(q => (q.strokes || []).map(s => strokeMax(s) * 2)), ...fx.map(f => 2 * (f.blur || 0) + 1.6 * (f.force || 0) + Math.abs(f.dx || 0) + Math.abs(f.dy || 0)))), b0 = bounds(n);
     const b = { x: Math.floor(b0.x - pad), y: Math.floor(b0.y - pad), w: Math.ceil(b0.w + 2 * pad), h: Math.ceil(b0.h + 2 * pad) }, k = Math.min(2, 4096 / Math.max(b.w, b.h)), c = document.createElement('canvas');
     c.width = Math.round(b.w * k); c.height = Math.round(b.h * k); drawDoc(c.getContext('2d'), [k, 0, 0, k, -b.x * k, -b.y * k], { bg: false, nodes: [n] });
     return { c, b, k };

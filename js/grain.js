@@ -1,0 +1,115 @@
+// Effet Fumée / sable : les pixels de l'objet s'éparpillent en grains, comme de la poussière d'encre ou de la fumée.
+// La force vient d'un réglage de base, plus ce qu'on peint au pinceau sur l'objet (Alt : retirer).
+// f = { type: 'grain', force (px), grain (%), size (px), base (%), seed, map: surface d'intensité { bmp, w, h, m } }
+'use strict';
+
+MOD_FX.grain = 'Fumée / sable';
+ICO.m_grain = '<circle cx="5" cy="13" r="1"/><circle cx="8" cy="9" r="1"/><circle cx="11" cy="12" r="1"/><circle cx="13" cy="6" r="1"/><circle cx="15" cy="10" r="1"/><circle cx="9" cy="15" r=".8"/><circle cx="16" cy="14" r=".8"/><circle cx="6" cy="6" r=".8"/>';
+const GRAIN0 = { type: 'grain', on: true, force: 24, grain: 80, size: 1, base: 35, seed: 1, map: null };
+const grainOn = n => n.fx?.find(f => f.type === 'grain' && f.on !== false);
+const grainCache = new Map(); let grainLive = { id: null, t: 0 };
+
+// petit hasard répétable : même case, même tirage
+const gHash = (x, y, s) => { let h = Math.imul(x | 0, 374761393) ^ Math.imul(y | 0, 668265263) ^ Math.imul(s | 0, 2246822519); h = Math.imul(h ^ (h >>> 13), 1274126177); h ^= h >>> 16; return (h >>> 0) / 4294967296; };
+
+// L'image de l'objet avec l'effet, en coordonnées du document : { c, b } (mise en cache)
+function grainImage(n, f, k) {
+  const pad = Math.ceil(f.force * 1.6 + 4 + Math.max(0, ...leaves([n]).flatMap(q => (q.strokes || []).map(s => strokeMax(s) * 2)))), b0 = bounds(n); if (!b0) return null;
+  const b = { x: Math.floor(b0.x - pad), y: Math.floor(b0.y - pad), w: Math.ceil(b0.w + 2 * pad), h: Math.ceil(b0.h + 2 * pad) };
+  let r = 2 ** Math.round(Math.log2(Math.max(k, .05))); r = Math.min(r, 1800 / Math.max(b.w, b.h), 4);
+  const key = JSON.stringify([n, r, grainLive.id === n.id ? grainLive.t : 0]), hit = grainCache.get(n.id); if (hit?.key === key) return hit;
+  const W = Math.max(1, Math.round(b.w * r)), H = Math.max(1, Math.round(b.h * r)), src = document.createElement('canvas'); src.width = W; src.height = H;
+  const keep = { fx: n.fx, opacity: n.opacity, blend: n.blend, mask: n.mask };
+  try { n.fx = []; n.opacity = 1; n.blend = 'normal'; n.mask = null; drawDoc(src.getContext('2d'), [r, 0, 0, r, -b.x * r, -b.y * r], { bg: false, nodes: [n] }); } finally { Object.assign(n, keep); if (!keep.mask) delete n.mask; }
+  // intensité : la base partout, plus la peinture
+  const ic = document.createElement('canvas'); ic.width = W; ic.height = H; const ix = ic.getContext('2d');
+  ix.fillStyle = `rgba(255,255,255,${clamp(f.base / 100, 0, 1)})`; ix.fillRect(0, 0, W, H);
+  const mc = f.map && bitmaps.get(f.map.bmp)?.canvas;
+  if (mc) { ix.globalCompositeOperation = 'lighter'; ix.setTransform(r, 0, 0, r, -b.x * r, -b.y * r); ix.transform(...f.map.m); ix.drawImage(mc, 0, 0, f.map.w, f.map.h); }
+  const S0 = src.getContext('2d').getImageData(0, 0, W, H).data, I = ix.getImageData(0, 0, W, H).data, out = new ImageData(W, H), O = out.data;
+  const cell = Math.max(1, Math.round(f.size * r)), R = f.force * r, g0 = clamp(f.grain / 100, 0, 1), seed = (f.seed || 1) * 7919;
+  for (let y = 0; y < H; y++) for (let x = 0; x < W; x++) {
+    const o = (y * W + x) * 4, it = I[o + 3] / 255;
+    if (it < .004) { O[o] = S0[o]; O[o + 1] = S0[o + 1]; O[o + 2] = S0[o + 2]; O[o + 3] = S0[o + 3]; continue; }
+    const cx = (x / cell) | 0, cy = (y / cell) | 0, u1 = gHash(cx, cy, seed + 1), u2 = gHash(cx, cy, seed + 2), u3 = gHash(cx, cy, seed + 3);
+    const rad = Math.sqrt(-2 * Math.log(Math.max(u1, 1e-7))) * .5 * R * it, an = u2 * 6.2831853;
+    const sx = Math.round(x + Math.cos(an) * rad), sy = Math.round(y + Math.sin(an) * rad);
+    if (sx < 0 || sy < 0 || sx >= W || sy >= H) continue;
+    const q = (sy * W + sx) * 4, a = S0[q + 3] / 255; if (!a) continue;
+    const g = g0 * Math.sqrt(it), A = a * (1 - g) + (u3 < a ? g : 0); // en grains : un point est là ou pas
+    O[o] = S0[q]; O[o + 1] = S0[q + 1]; O[o + 2] = S0[q + 2]; O[o + 3] = A * 255;
+  }
+  const c = document.createElement('canvas'); c.width = W; c.height = H; c.getContext('2d').putImageData(out, 0, 0);
+  const res = { key, c, b }; grainCache.set(n.id, res); return res;
+}
+// Dessin d'un objet qui a l'effet (appelé par drawNode)
+function drawGrain(ctx, n, k, f) {
+  const g = grainImage(n, f, k); if (!g) return;
+  const x = tempLayer(ctx); x.imageSmoothingEnabled = true; x.drawImage(g.c, g.b.x, g.b.y, g.b.w, g.b.h);
+  if (n.mask && n.mask.on !== false) maskOut(x, n.mask, k);
+  dropLayer(ctx, x, n.opacity, n.blend, fxCss(n.fx, k));
+}
+
+// ---------- Pinceau d'effet ----------
+let grainPaint = null; // { id, i } : on peint l'effet de cet objet
+let grainMouse = null;
+S.grainBrush = { size: 80, force: 35 };
+function grainPaintToggle(n, i) {
+  if (grainPaint?.id === n.id && grainPaint.i === i) { grainPaint = null; dessus.style.cursor = tools[S.tool].cursor; hint(); }
+  else { grainPaint = { id: n.id, i }; dessus.style.cursor = 'crosshair'; hint('Peins l’effet sur l’objet. Alt : en retirer. Échap ou le bouton : terminer.'); }
+  renderUI(); refresh();
+}
+function grainSurface(n, f) { // la surface de peinture couvre l'objet et ses alentours
+  if (f.map && bitmaps.get(f.map.bmp)?.canvas) return f.map;
+  const b0 = bounds(n), pad = Math.max(f.force * 2, S.grainBrush.size) + 40, b = { x: b0.x - pad, y: b0.y - pad, w: b0.w + 2 * pad, h: b0.h + 2 * pad };
+  const k = Math.min(1, 2048 / Math.max(b.w, b.h)), c = document.createElement('canvas'); c.width = Math.max(1, Math.round(b.w * k)); c.height = Math.max(1, Math.round(b.h * k));
+  f.map = { bmp: addBitmap(c), w: b.w, h: b.h, m: mTrans(b.x, b.y) }; return f.map;
+}
+let grainStroke = null;
+function grainDab(p) {
+  const s = grainStroke; if (!s) return; const q = app(s.T, p), rad = S.grainBrush.size / 2 * s.k, x = s.x;
+  const gr = x.createRadialGradient(q.x, q.y, 0, q.x, q.y, rad); gr.addColorStop(0, `rgba(255,255,255,${S.grainBrush.force / 100})`); gr.addColorStop(1, 'rgba(255,255,255,0)');
+  x.fillStyle = gr; x.beginPath(); x.arc(q.x, q.y, rad, 0, 7); x.fill();
+}
+dessus.addEventListener('pointerdown', e => {
+  if (!grainPaint || e.button !== 0) return;
+  const n = nodeOf(grainPaint.id), f = n?.fx?.[grainPaint.i]; if (!f || f.type !== 'grain') { grainPaint = null; return; }
+  e.stopImmediatePropagation(); e.preventDefault(); dessus.setPointerCapture(e.pointerId);
+  const m = grainSurface(n, f), old = bitmaps.get(m.bmp).canvas, c = document.createElement('canvas'); c.width = old.width; c.height = old.height;
+  const x = c.getContext('2d'); x.drawImage(old, 0, 0); x.globalCompositeOperation = e.altKey ? 'destination-out' : 'source-over';
+  m.bmp = addBitmap(c); grainStroke = { x, T: toPx(m, c), k: c.width / m.w, last: toDoc(localPt(e)) };
+  grainDab(grainStroke.last); grainLive = { id: n.id, t: Date.now() }; refresh();
+}, true);
+dessus.addEventListener('pointermove', e => {
+  if (!grainPaint) return; grainMouse = toDoc(localPt(e));
+  if (grainStroke) {
+    e.stopImmediatePropagation(); const p = grainMouse, a = grainStroke.last, d = dist(a, p), step = Math.max(1, S.grainBrush.size / 6);
+    for (let t = step; t <= d; t += step) grainDab({ x: a.x + (p.x - a.x) * t / d, y: a.y + (p.y - a.y) * t / d });
+    if (d >= step) grainStroke.last = p;
+    grainLive = { id: grainPaint.id, t: Date.now() };
+  }
+  refresh({ ui: false });
+}, true);
+const grainUp = e => { if (!grainStroke) return; e.stopImmediatePropagation(); grainStroke = null; grainLive = { id: null, t: 0 }; commit(e.altKey ? 'Retirer de l’effet' : 'Peindre l’effet'); };
+dessus.addEventListener('pointerup', grainUp, true);
+dessus.addEventListener('pointercancel', grainUp, true);
+addEventListener('keydown', e => { if (grainPaint && e.key === 'Escape') { e.stopImmediatePropagation(); grainPaintToggle(nodeOf(grainPaint.id) || { id: null }, grainPaint.i); } }, true);
+function grainOverlay(ctx) { // le cercle du pinceau
+  if (!grainPaint || !grainMouse) return; const c = toScr(grainMouse), r = S.grainBrush.size / 2 * S.view.z;
+  ctx.save(); ctx.strokeStyle = '#fff'; ctx.lineWidth = 3; ctx.beginPath(); ctx.arc(c.x, c.y, r, 0, 7); ctx.stroke(); ctx.strokeStyle = BLEU; ctx.lineWidth = 1.2; ctx.stroke(); ctx.restore();
+}
+
+// Réglages de la carte
+function grainBody(n, f, i) {
+  const e = (k, l = 'Fumée / sable') => v => edit(l, q => { if (q.fx[i]) q.fx[i][k] = v; });
+  const on = grainPaint?.id === n.id && grainPaint.i === i;
+  return el('div', { class: 'grille' },
+    num('Dispersion', f.force, e('force'), { min: 0, max: 400, unit: ' px', key: 'gf' + i, title: 'Jusqu’où les grains s’éparpillent' }),
+    num('Grain', f.grain, e('grain'), { min: 0, max: 100, unit: ' %', key: 'gg' + i, title: '0 : fumée douce ; 100 : sable en points' }),
+    num('Taille du grain', f.size, e('size'), { min: .5, max: 12, step: .5, unit: ' px', key: 'gs' + i }),
+    num('Effet partout', f.base, e('base'), { min: 0, max: 100, unit: ' %', key: 'gb' + i, title: 'Force de l’effet sur tout l’objet, avant le pinceau' }),
+    el('button', { type: 'button', class: 'btn large', 'aria-pressed': String(on), onclick: () => grainPaintToggle(n, i) }, on ? 'Terminer la peinture' : 'Peindre l’effet'),
+    on && [num('Pinceau', S.grainBrush.size, v => { S.grainBrush.size = Math.max(2, v); refresh({ ui: false }); }, { min: 2, max: 2000, unit: ' px', key: 'gps' }), num('Force', S.grainBrush.force, v => { S.grainBrush.force = clamp(v, 1, 100); }, { min: 1, max: 100, unit: ' %', key: 'gpf' }), el('p', { class: 'vide large', style: 'margin:0' }, 'Alt + peindre : retirer de l’effet.')],
+    f.map && el('button', { type: 'button', class: 'btn', onclick: () => edit('Effacer la peinture', q => { if (q.fx[i]) q.fx[i].map = null; }) }, 'Effacer la peinture'),
+    el('button', { type: 'button', class: 'btn', title: 'Un autre tirage des grains', onclick: () => e('seed', 'Autre tirage')((f.seed || 1) + 1) }, 'Autre tirage'));
+}

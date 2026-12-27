@@ -63,6 +63,7 @@ svg.i .p { fill: currentColor; stroke: none; }
 .ico { width: 28px; height: 28px; display: grid; place-items: center; border-radius: 4px; color: var(--encre); flex: none; }
 .ico:hover:not(:disabled) { background: var(--creux); }
 .ico[aria-pressed=true] { background: var(--nature); color: #fff; }
+.btn[aria-pressed=true] { background: var(--nature); color: #fff; }
 #menu-mobile, #tiroir { display: none; }
 
 /* La barre d'outils est le crayon : une mine bleue, une mine rouge */

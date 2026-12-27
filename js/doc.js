@@ -109,6 +109,7 @@ function transform(n, T) {
 }
 function moveNode(n, T) {
   if (n.mask && !n.onPath) n.mask.m = mul(T, n.mask.m); // le masque suit son objet
+  (n.fx || []).forEach(f => { if (f.map) f.map.m = mul(T, f.map.m); }); // la peinture d'un effet aussi
   if (n.children) {
     n.children.forEach(c => transform(c, T));
     if (n.rep) {
@@ -333,7 +334,7 @@ function evict() {
   const keep = new Set(bitmapIds(doc));
   [...bitmaps].filter(([id, b]) => b.canvas && b.blob && !keep.has(id)).sort((a, b) => b[1].used - a[1].used).slice(10).forEach(([, b]) => { b.canvas = null; });
 }
-const bitmapIds = d => { const o = []; eachNode(n => { if (n.bmp) o.push(n.bmp); if (n.mask) o.push(n.mask.bmp); }, allLists(d).flat()); if (d.sel) o.push(d.sel.bmp); return o; };
+const bitmapIds = d => { const o = []; eachNode(n => { if (n.bmp) o.push(n.bmp); if (n.mask) o.push(n.mask.bmp); (n.fx || []).forEach(f => f.map?.bmp && o.push(f.map.bmp)); }, allLists(d).flat()); if (d.sel) o.push(d.sel.bmp); return o; };
 async function blobCanvas(blob) {
   const im = await createImageBitmap(blob), c = document.createElement('canvas');
   c.width = im.width; c.height = im.height; c.getContext('2d').drawImage(im, 0, 0); im.close();
