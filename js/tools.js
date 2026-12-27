@@ -153,6 +153,11 @@ function radiusHandle(f) {
   const d = clamp(Math.max(n.r, 14 / S.view.z), 0, Math.min(n.w, n.h) / 2);
   return app(n.m, { x: d, y: d });
 }
+// Point dans le cadre de sélection (cadre tourné compris), avec quelques pixels de marge pour attraper son trait
+function inFrame(p) {
+  const f = frame(); if (!f) return false; const q = app(inv(f.M), p), k = Math.hypot(f.M[0], f.M[1]) || 1, t = 4 / S.view.z / k;
+  return q.x >= f.b.x - t && q.x <= f.b.x + f.b.w + t && q.y >= f.b.y - t && q.y <= f.b.y + f.b.h + t;
+}
 function hitFrame(s) {
   const f = frame(); if (!f) return null;
   const r = radiusHandle(f); if (r && dist(toScr(r), s) < 7) return { f, kind: 'radius' };
@@ -369,8 +374,8 @@ tools.select = {
     if (!h) {
       const g = guideAt(s);
       if (g) { D = { mode: 'guide', g }; return; }
-      // plusieurs objets sélectionnés : un glisser dans le vide à l'intérieur de leur cadre les déplace ensemble
-      if ((S.sel.size > 1 || selected().some(n => n.children)) && !e.shiftKey) { const u = unionBox(selected().map(bounds).filter(Boolean)); if (u && inBox(u, p)) { D = { mode: 'move', p0: p, orig: null, moved: false, inside: true }; return; } }
+      // un glisser n'importe où dans le cadre de sélection (vide ou trait du cadre) déplace la sélection, quelle qu'elle soit
+      if (!e.shiftKey && inFrame(p)) { D = { mode: 'move', p0: p, orig: null, moved: false, inside: true }; return; }
       if (S.scope && !e.shiftKey) { const b = bounds(nodeOf(S.scope)); if (b && !inBox(b, p)) S.scope = null; }
       D = { mode: 'marquee', p0: p, p, keep: e.shiftKey ? new Set(S.sel) : new Set() }; if (!e.shiftKey) setSel([]); return;
     }
