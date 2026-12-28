@@ -12,6 +12,12 @@ const grainCache = new Map(); let grainLive = { id: null, t: 0 };
 // petit hasard répétable : même case, même tirage
 const gHash = (x, y, s) => { let h = Math.imul(x | 0, 374761393) ^ Math.imul(y | 0, 668265263) ^ Math.imul(s | 0, 2246822519); h = Math.imul(h ^ (h >>> 13), 1274126177); h ^= h >>> 16; return (h >>> 0) / 4294967296; };
 
+// bruit doux (valeurs au hasard aux coins de chaque case, lissées entre elles)
+function vNoise(x, y, s) {
+  const X = Math.floor(x), Y = Math.floor(y), u = x - X, v = y - Y, a = u * u * (3 - 2 * u), b = v * v * (3 - 2 * v);
+  const n = (i, j) => gHash(X + i, Y + j, s);
+  return (n(0, 0) * (1 - a) + n(1, 0) * a) * (1 - b) + (n(0, 1) * (1 - a) + n(1, 1) * a) * b;
+}
 // L'image de l'objet avec l'effet, en coordonnées du document : { c, b } (mise en cache)
 function grainImage(n, f, k) {
   const pad = Math.ceil(f.force * 1.6 + 4 + Math.max(0, ...leaves([n]).flatMap(q => (q.strokes || []).map(s => strokeMax(s) * 2)))), b0 = bounds(n); if (!b0) return null;
@@ -47,8 +53,9 @@ function grainImage(n, f, k) {
         if ((x + .5 - ox) ** 2 + (y + .5 - oy) ** 2 > rr * rr) continue;
         const [rb, bn] = disp(cx + 7777, cy, it), p = at(Math.round(ox + Math.cos(bn) * rb), Math.round(oy + Math.sin(bn) * rb));
         if (p >= 0 && gHash(cx, cy, seed + 3) < S0[p + 3] / 255 * dens) { dot = true; dq = p; } } }
-    const soft = big ? (gHash(fx, fy, seed + 6) < a * (1 - g * it) ? 1 : 0) : a * (1 - g); // avec de gros points, le reste en sable fin plutôt qu'en voile gris
-    const A = dot && big ? 1 : Math.min(1, soft + (dot ? g : 0)), cq = dot ? dq : q; if (A <= 0 || cq < 0) continue;
+    // avec de gros points : pas de sable fin ; l'objet reste en place et se ronge par plaques de la taille des points
+    const own = S0[o + 3] / 255, soft = big ? (vNoise(x / cell, y / cell, seed + 6) > g * it ? own : 0) : a * (1 - g);
+    const A = dot && big ? 1 : Math.min(1, soft + (dot ? g : 0)), cq = dot ? dq : big ? o : q; if (A <= 0 || cq < 0) continue;
     O[o] = S0[cq]; O[o + 1] = S0[cq + 1]; O[o + 2] = S0[cq + 2]; O[o + 3] = A * 255;
   }
   const c = document.createElement('canvas'); c.width = W; c.height = H; c.getContext('2d').putImageData(out, 0, 0);
