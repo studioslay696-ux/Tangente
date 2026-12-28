@@ -156,7 +156,9 @@ function fxApply(i, type) {
     } else {
       const { c, b } = modRaster(n, [{ ...f, on: true }], 0), p = mkPixel(addBitmap(c), b.w, b.h, mTrans(b.x, b.y), n.name);
       p.opacity = n.opacity; p.blend = n.blend; p.fx = n.fx.filter((_, j) => j !== i); at.list.splice(at.i, 1, p); S.sel.delete(n.id); S.sel.add(p.id);
+      if (type === 'grain') { const v = clone(n); v.fx = v.fx.filter((_, j) => j !== i); v.hidden = true; v.name = n.name + ' (vectoriel)'; at.list.splice(at.i, 0, v); } // l'original reste dessous, caché : on peut y revenir
     }
   });
   commit('Valider : ' + MOD_FX[type]);
+  if (type === 'grain') toast('Rendu en pixels. L’original vectoriel reste caché juste dessous dans les calques (Alt+H pour le revoir).');
 }

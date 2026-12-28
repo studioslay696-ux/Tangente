@@ -16,7 +16,7 @@ const gHash = (x, y, s) => { let h = Math.imul(x | 0, 374761393) ^ Math.imul(y |
 function grainImage(n, f, k) {
   const pad = Math.ceil(f.force * 1.6 + 4 + Math.max(0, ...leaves([n]).flatMap(q => (q.strokes || []).map(s => strokeMax(s) * 2)))), b0 = bounds(n); if (!b0) return null;
   const b = { x: Math.floor(b0.x - pad), y: Math.floor(b0.y - pad), w: Math.ceil(b0.w + 2 * pad), h: Math.ceil(b0.h + 2 * pad) };
-  let r = 2 ** Math.round(Math.log2(Math.max(k, .05))); r = Math.min(r, 1800 / Math.max(b.w, b.h), 4);
+  let r = 2 ** Math.ceil(Math.log2(Math.max(k, .05))); r = Math.min(r, 3200 / Math.max(b.w, b.h), 8); // au moins la finesse de l'écran
   const key = JSON.stringify([n, r, grainLive.id === n.id ? grainLive.t : 0]), hit = grainCache.get(n.id); if (hit?.key === key) return hit;
   const W = Math.max(1, Math.round(b.w * r)), H = Math.max(1, Math.round(b.h * r)), src = document.createElement('canvas'); src.width = W; src.height = H;
   const keep = { fx: n.fx, opacity: n.opacity, blend: n.blend, mask: n.mask };
@@ -26,11 +26,12 @@ function grainImage(n, f, k) {
   ix.fillStyle = `rgba(255,255,255,${clamp(f.base / 100, 0, 1)})`; ix.fillRect(0, 0, W, H);
   const mc = f.map && bitmaps.get(f.map.bmp)?.canvas;
   if (mc) { ix.globalCompositeOperation = 'lighter'; ix.setTransform(r, 0, 0, r, -b.x * r, -b.y * r); ix.transform(...f.map.m); ix.drawImage(mc, 0, 0, f.map.w, f.map.h); }
-  const S0 = src.getContext('2d').getImageData(0, 0, W, H).data, I = ix.getImageData(0, 0, W, H).data, out = new ImageData(W, H), O = out.data;
+  const S0 = src.getContext('2d').getImageData(0, 0, W, H).data, I = ix.getImageData(0, 0, W, H).data, out = new ImageData(W, H), O = out.data, zone = new ImageData(W, H), Z = zone.data;
   const cell = Math.max(1, Math.round(f.size * r)), R = f.force * r, g0 = clamp(f.grain / 100, 0, 1), seed = (f.seed || 1) * 7919;
   for (let y = 0; y < H; y++) for (let x = 0; x < W; x++) {
     const o = (y * W + x) * 4, it = I[o + 3] / 255;
-    if (it < .004) { O[o] = S0[o]; O[o + 1] = S0[o + 1]; O[o + 2] = S0[o + 2]; O[o + 3] = S0[o + 3]; continue; }
+    if (it < .004) continue; // hors de l'effet : l'objet reste vectoriel (dessiné à part)
+    Z[o + 3] = 255;
     const cx = (x / cell) | 0, cy = (y / cell) | 0, u1 = gHash(cx, cy, seed + 1), u2 = gHash(cx, cy, seed + 2), u3 = gHash(cx, cy, seed + 3);
     const rad = Math.sqrt(-2 * Math.log(Math.max(u1, 1e-7))) * .5 * R * it, an = u2 * 6.2831853;
     const sx = Math.round(x + Math.cos(an) * rad), sy = Math.round(y + Math.sin(an) * rad);
@@ -40,12 +41,16 @@ function grainImage(n, f, k) {
     O[o] = S0[q]; O[o + 1] = S0[q + 1]; O[o + 2] = S0[q + 2]; O[o + 3] = A * 255;
   }
   const c = document.createElement('canvas'); c.width = W; c.height = H; c.getContext('2d').putImageData(out, 0, 0);
-  const res = { key, c, b }; grainCache.set(n.id, res); return res;
+  const z = document.createElement('canvas'); z.width = W; z.height = H; z.getContext('2d').putImageData(zone, 0, 0); // là où l'effet agit
+  const res = { key, c, z, b }; grainCache.set(n.id, res); return res;
 }
 // Dessin d'un objet qui a l'effet (appelé par drawNode)
 function drawGrain(ctx, n, k, f) {
   const g = grainImage(n, f, k); if (!g) return;
-  const x = tempLayer(ctx); x.imageSmoothingEnabled = true; x.drawImage(g.c, g.b.x, g.b.y, g.b.w, g.b.h);
+  // l'objet en vectoriel, sauf là où l'effet agit, où viennent les grains
+  const x = tempLayer(ctx); drawBody(x, n, k);
+  x.save(); x.imageSmoothingEnabled = true; x.globalCompositeOperation = 'destination-out'; x.drawImage(g.z, g.b.x, g.b.y, g.b.w, g.b.h);
+  x.globalCompositeOperation = 'source-over'; x.drawImage(g.c, g.b.x, g.b.y, g.b.w, g.b.h); x.restore();
   if (n.mask && n.mask.on !== false) maskOut(x, n.mask, k);
   dropLayer(ctx, x, n.opacity, n.blend, fxCss(n.fx, k));
 }
