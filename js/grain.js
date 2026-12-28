@@ -49,7 +49,9 @@ function drawGrain(ctx, n, k, f) {
   const g = grainImage(n, f, k); if (!g) return;
   // l'objet en vectoriel, sauf là où l'effet agit, où viennent les grains
   const x = tempLayer(ctx); drawBody(x, n, k);
-  x.save(); x.imageSmoothingEnabled = true; x.globalCompositeOperation = 'destination-out'; x.drawImage(g.z, g.b.x, g.b.y, g.b.w, g.b.h);
+  // sans lissage : la zone effacée et les grains tombent sur exactement les mêmes pixels (lissés, leurs bords
+  // à moitié transparents laissaient passer le fond : un fin trait clair en escalier à la limite de la peinture)
+  x.save(); x.imageSmoothingEnabled = false; x.globalCompositeOperation = 'destination-out'; x.drawImage(g.z, g.b.x, g.b.y, g.b.w, g.b.h);
   x.globalCompositeOperation = 'source-over'; x.drawImage(g.c, g.b.x, g.b.y, g.b.w, g.b.h); x.restore();
   if (n.mask && n.mask.on !== false) maskOut(x, n.mask, k);
   dropLayer(ctx, x, n.opacity, n.blend, fxCss(n.fx, k));
