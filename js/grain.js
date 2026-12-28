@@ -27,18 +27,29 @@ function grainImage(n, f, k) {
   const mc = f.map && bitmaps.get(f.map.bmp)?.canvas;
   if (mc) { ix.globalCompositeOperation = 'lighter'; ix.setTransform(r, 0, 0, r, -b.x * r, -b.y * r); ix.transform(...f.map.m); ix.drawImage(mc, 0, 0, f.map.w, f.map.h); }
   const S0 = src.getContext('2d').getImageData(0, 0, W, H).data, I = ix.getImageData(0, 0, W, H).data, out = new ImageData(W, H), O = out.data, zone = new ImageData(W, H), Z = zone.data;
-  const cell = Math.max(1, Math.round(f.size * r)), R = f.force * r, g0 = clamp(f.grain / 100, 0, 1), seed = (f.seed || 1) * 7919;
+  const fc = Math.max(1, Math.round(r)), cell = Math.max(fc, Math.round(f.size * r)), big = cell > fc, R = f.force * r, g0 = clamp(f.grain / 100, 0, 1), seed = (f.seed || 1) * 7919;
+  const dens = Math.min(1, (1 / Math.max(f.size, 1)) ** .2), rd = cell * .5, jit = cell * .5; // gros points : plus rares, ronds, un peu décalés
+  const disp = (cx, cy, it) => { const u1 = gHash(cx, cy, seed + 1), u2 = gHash(cx, cy, seed + 2); return [Math.sqrt(-2 * Math.log(Math.max(u1, 1e-7))) * .5 * R * it, u2 * 6.2831853]; };
+  const at = (x, y) => (x < 0 || y < 0 || x >= W || y >= H) ? -1 : (y * W + x) * 4;
   for (let y = 0; y < H; y++) for (let x = 0; x < W; x++) {
     const o = (y * W + x) * 4, it = I[o + 3] / 255;
     if (it < .004) continue; // hors de l'effet : l'objet reste vectoriel (dessiné à part)
     Z[o + 3] = 255;
-    const cx = (x / cell) | 0, cy = (y / cell) | 0, u1 = gHash(cx, cy, seed + 1), u2 = gHash(cx, cy, seed + 2), u3 = gHash(cx, cy, seed + 3);
-    const rad = Math.sqrt(-2 * Math.log(Math.max(u1, 1e-7))) * .5 * R * it, an = u2 * 6.2831853;
-    const sx = Math.round(x + Math.cos(an) * rad), sy = Math.round(y + Math.sin(an) * rad);
-    if (sx < 0 || sy < 0 || sx >= W || sy >= H) continue;
-    const q = (sy * W + sx) * 4, a = S0[q + 3] / 255; if (!a) continue;
-    const g = g0 * Math.sqrt(it), A = a * (1 - g) + (u3 < a ? g : 0); // en grains : un point est là ou pas
-    O[o] = S0[q]; O[o + 1] = S0[q + 1]; O[o + 2] = S0[q + 2]; O[o + 3] = A * 255;
+    const g = g0 * Math.sqrt(it);
+    // la part douce : chaque petit grain déplacé à part
+    const fx = (x / fc) | 0, fy = (y / fc) | 0, [ra, an] = disp(fx, fy, it), q = at(Math.round(x + Math.cos(an) * ra), Math.round(y + Math.sin(an) * ra)), a = q < 0 ? 0 : S0[q + 3] / 255;
+    // la part en points : un point par case (sa taille), présent ou non
+    let dq = -1, dot = false;
+    if (!big) { dq = q; dot = gHash(fx, fy, seed + 3) < a; }
+    else { const X = (x / cell) | 0, Y = (y / cell) | 0; // chaque case a un point posé au hasard : il peut déborder sur les voisines
+      for (let j = -1; j <= 1 && !dot; j++) for (let i = -1; i <= 1 && !dot; i++) {
+        const cx = X + i, cy = Y + j, ox = (cx + .5) * cell + (gHash(cx, cy, seed + 4) - .5) * 2 * jit, oy = (cy + .5) * cell + (gHash(cx, cy, seed + 5) - .5) * 2 * jit, rr = rd * (.75 + .5 * gHash(cx, cy, seed + 8));
+        if ((x + .5 - ox) ** 2 + (y + .5 - oy) ** 2 > rr * rr) continue;
+        const [rb, bn] = disp(cx + 7777, cy, it), p = at(Math.round(ox + Math.cos(bn) * rb), Math.round(oy + Math.sin(bn) * rb));
+        if (p >= 0 && gHash(cx, cy, seed + 3) < S0[p + 3] / 255 * dens) { dot = true; dq = p; } } }
+    const soft = big ? (gHash(fx, fy, seed + 6) < a * (1 - g * it) ? 1 : 0) : a * (1 - g); // avec de gros points, le reste en sable fin plutôt qu'en voile gris
+    const A = dot && big ? 1 : Math.min(1, soft + (dot ? g : 0)), cq = dot ? dq : q; if (A <= 0 || cq < 0) continue;
+    O[o] = S0[cq]; O[o + 1] = S0[cq + 1]; O[o + 2] = S0[cq + 2]; O[o + 3] = A * 255;
   }
   const c = document.createElement('canvas'); c.width = W; c.height = H; c.getContext('2d').putImageData(out, 0, 0);
   const z = document.createElement('canvas'); z.width = W; z.height = H; z.getContext('2d').putImageData(zone, 0, 0); // là où l'effet agit
@@ -115,7 +126,7 @@ function grainBody(n, f, i) {
   return el('div', { class: 'grille' },
     num('Dispersion', f.force, e('force'), { min: 0, max: 400, unit: ' px', key: 'gf' + i, title: 'Jusqu’où les grains s’éparpillent' }),
     num('Grain', f.grain, e('grain'), { min: 0, max: 100, unit: ' %', key: 'gg' + i, title: '0 : fumée douce ; 100 : sable en points' }),
-    num('Taille du grain', f.size, e('size'), { min: .5, max: 12, step: .5, unit: ' px', key: 'gs' + i }),
+    num('Taille des points', f.size, e('size'), { min: .5, max: 40, step: .5, unit: ' px', key: 'gs' + i, title: 'Plus les points sont gros, moins il y en a' }),
     num('Effet partout', f.base, e('base'), { min: 0, max: 100, unit: ' %', key: 'gb' + i, title: 'Force de l’effet sur tout l’objet, avant le pinceau' }),
     el('button', { type: 'button', class: 'btn large', 'aria-pressed': String(on), onclick: () => grainPaintToggle(n, i) }, on ? 'Terminer la peinture' : 'Peindre l’effet'),
     on && [num('Pinceau', S.grainBrush.size, v => { S.grainBrush.size = Math.max(2, v); refresh({ ui: false }); }, { min: 2, max: 2000, unit: ' px', key: 'gps' }), num('Force', S.grainBrush.force, v => { S.grainBrush.force = clamp(v, 0, 100); }, { min: 0, max: 100, title: 'Le niveau d’effet vers lequel le pinceau va ; 0 % : l’enlève peu à peu', unit: ' %', key: 'gpf' }), el('p', { class: 'vide large', style: 'margin:0' }, 'Le pinceau rapproche l’effet de sa force à chaque passage. 0 % ou Alt : l’enlever peu à peu. Alt + molette : force ; Ctrl + molette : taille.')],
