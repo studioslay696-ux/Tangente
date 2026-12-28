@@ -78,17 +78,20 @@ function num(label, val, fn, { min = -1e6, max = 1e6, step = 1, key = label, tit
   // monter ou descendre tant qu'on glisse, sans buter sur le bord de l'écran. Un simple clic sur la valeur la rend éditable.
   const scrub = (e, onValue) => {
     if (e.button !== 0 || (onValue && document.activeElement === inp)) return;
-    e.preventDefault(); holdUI(); const v0 = cur; let acc = 0, lastX = e.clientX, lastY = e.clientY, moved = false, locked = false;
+    e.preventDefault(); holdUI(); const v0 = cur; let acc = 0, lastX = e.clientX, lastY = e.clientY, moved = false, locked = false, skip = 0;
     const tgt = e.currentTarget, touch = e.pointerType !== 'mouse';
     const mv = q => {
       const dx = locked ? q.movementX : q.clientX - lastX, dy = locked ? q.movementY : q.clientY - lastY; lastX = q.clientX; lastY = q.clientY;
+      // juste après le verrouillage de la souris, le navigateur envoie souvent un faux mouvement énorme : la valeur sautait au minimum (souvent 0)
+      if (skip > 0) { skip--; return; }
+      if (Math.abs(dx) > 120 || Math.abs(dy) > 120) return;
       acc += dx - dy; // vers la droite ou vers le haut : augmente
       if (!moved && Math.abs(acc) < 3) return;
       if (!moved) { moved = true; document.body.classList.add('scrub'); if (!touch && tgt.requestPointerLock) { try { const r = tgt.requestPointerLock(); r?.catch?.(() => {}); } catch { /* refusé : glisser normal */ } } }
       const k = q.shiftKey ? 10 : q.altKey ? .1 : 1, d = Math.trunc(acc / 2);
       set(round(v0 + d * step * k, 3)); hint(inp.value);
     };
-    const lk = () => { locked = document.pointerLockElement === tgt; };
+    const lk = () => { locked = document.pointerLockElement === tgt; skip = 2; };
     const up = () => {
       removeEventListener('pointermove', mv); removeEventListener('pointerup', up); removeEventListener('pointercancel', up); document.removeEventListener('pointerlockchange', lk);
       document.body.classList.remove('scrub'); if (document.pointerLockElement) document.exitPointerLock();
