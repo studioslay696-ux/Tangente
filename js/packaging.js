@@ -1,0 +1,536 @@
+// Packaging : troisième mode de l'app, à côté de Studio et Planche.
+// Un modèle (étiquette, étui, boîte postale…) et ses dimensions en mm donnent un gabarit (coupe, pli, colle, fond perdu,
+// zone de sécurité) sur un plan de travail ; le design se fait avec les outils du Studio, et l'aperçu 3D suit en direct.
+// Toutes les mesures du modèle sont en mm ; dans le document, 1 mm = 96 / 25,4 unités (l'impression sort à l'échelle 1:1).
+'use strict';
+
+const PMM = 96 / 25.4;
+const PK_COL = { cut: '#E4002B', fold: '#00A0E3', glue: '#2BB673', bleed: '#E5007E', safe: '#00B4C8', text: '#5A6B78' };
+
+// ---------- Modèles ----------
+// Une face : { id, name, x, y, w, h (mm), poly?, ellipse?, parent?, side ('above'|'below'|'left'|'right' du parent), angle, design, glue, rot }
+const rectPoly = f => [[f.x, f.y], [f.x + f.w, f.y], [f.x + f.w, f.y + f.h], [f.x, f.y + f.h]];
+const ellPoly = (f, n = 72) => Array.from({ length: n }, (_, i) => { const a = i / n * Math.PI * 2; return [f.x + f.w / 2 + Math.cos(a) * f.w / 2, f.y + f.h / 2 + Math.sin(a) * f.h / 2]; });
+const polyOf = f => f.poly || (f.ellipse ? ellPoly(f) : rectPoly(f));
+
+function tuckBox({ L, W, H }) {
+  const t = clamp(W * .55, 8, 22), g = clamp(W * .7, 7, 16), dh = Math.min(W - 1, Math.max(8, W * .7)), y0 = W + t;
+  const xF = g, xR = g + L, xB = g + L + W, xL = g + 2 * L + W, F = [];
+  const face = o => F.push(o);
+  face({ id: 'front', name: 'Face', x: xF, y: y0, w: L, h: H, design: true });
+  face({ id: 'right', name: 'Côté droit', x: xR, y: y0, w: W, h: H, parent: 'front', side: 'right', angle: 90, design: true });
+  face({ id: 'back', name: 'Dos', x: xB, y: y0, w: L, h: H, parent: 'right', side: 'right', angle: 90, design: true });
+  face({ id: 'left', name: 'Côté gauche', x: xL, y: y0, w: W, h: H, parent: 'back', side: 'right', angle: 90, design: true });
+  const tp = Math.min(g * .6, H * .12);
+  face({ id: 'glue', name: 'Patte de colle', x: 0, y: y0, w: g, h: H, poly: [[g, y0], [0, y0 + tp], [0, y0 + H - tp], [g, y0 + H]], parent: 'front', side: 'left', angle: 92, glue: true });
+  face({ id: 'top', name: 'Dessus', x: xB, y: y0 - W, w: L, h: W, parent: 'back', side: 'above', angle: 90, design: true, rot: 180 });
+  const r = Math.min(t * .9, L * .2);
+  face({ id: 'tuckT', name: 'Rabat', x: xB, y: y0 - W - t, w: L, h: t, poly: [[xB, y0 - W], [xB + L, y0 - W], [xB + L - r * .35, y0 - W - t], [xB + r * .35, y0 - W - t]], parent: 'top', side: 'above', angle: 95 });
+  const dust = (id, x, up) => { const y = up ? y0 : y0 + H, s = up ? -1 : 1;
+    face({ id, name: 'Rabat anti-poussière', x, y: up ? y0 - dh : y0 + H, w: W, h: dh, poly: [[x, y], [x + W, y], [x + W - 1.5, y + s * dh * .55], [x + W * .45, y + s * dh], [x + 1.5, y + s * dh]], parent: id.includes('R') ? 'right' : 'left', side: up ? 'above' : 'below', angle: 95 }); };
+  dust('dustTR', xR, true); dust('dustTL', xL, true); dust('dustBR', xR, false); dust('dustBL', xL, false);
+  face({ id: 'bottom', name: 'Dessous', x: xF, y: y0 + H, w: L, h: W, parent: 'front', side: 'below', angle: 90, design: true });
+  face({ id: 'tuckB', name: 'Rabat', x: xF, y: y0 + H + W, w: L, h: t, poly: [[xF, y0 + H + W], [xF + L, y0 + H + W], [xF + L - r * .35, y0 + H + W + t], [xF + r * .35, y0 + H + W + t]], parent: 'bottom', side: 'below', angle: 95 });
+  return F;
+}
+function mailerBox({ L, W, H }) {
+  const tk = H * .75, F = [], face = o => F.push(o), X0 = 2 * H, Yl = tk + H, Yb = Yl + W, Yf = Yb + H + W;
+  face({ id: 'base', name: 'Fond', x: X0, y: Yb + H, w: L, h: W, design: true });
+  face({ id: 'back', name: 'Arrière', x: X0, y: Yb, w: L, h: H, parent: 'base', side: 'above', angle: 90, design: true, rot: 180 });
+  face({ id: 'lid', name: 'Couvercle', x: X0, y: Yl, w: L, h: W, parent: 'back', side: 'above', angle: 90, design: true, rot: 180 });
+  face({ id: 'lidF', name: 'Rabat avant (rentre dans la boîte)', x: X0, y: tk, w: L, h: H, parent: 'lid', side: 'above', angle: 90, inner: true });
+  const r = Math.min(tk * .8, L * .15);
+  face({ id: 'lidT', name: 'Languette', x: X0, y: 0, w: L, h: tk, poly: [[X0, tk], [X0 + L, tk], [X0 + L - r, 0], [X0 + r, 0]], parent: 'lidF', side: 'above', angle: 95 });
+  const ls = H * .92;
+  face({ id: 'lidSL', name: 'Rabat du couvercle', x: X0 - ls, y: Yl, w: ls, h: W, poly: [[X0, Yl], [X0, Yl + W], [X0 - ls, Yl + W - ls * .4], [X0 - ls, Yl + ls * .4]], parent: 'lid', side: 'left', angle: 90 });
+  face({ id: 'lidSR', name: 'Rabat du couvercle', x: X0 + L, y: Yl, w: ls, h: W, poly: [[X0 + L, Yl], [X0 + L, Yl + W], [X0 + L + ls, Yl + W - ls * .4], [X0 + L + ls, Yl + ls * .4]], parent: 'lid', side: 'right', angle: 90 });
+  face({ id: 'front', name: 'Avant', x: X0, y: Yf, w: L, h: H, parent: 'base', side: 'below', angle: 90, design: true });
+  face({ id: 'frontIn', name: 'Avant intérieur', x: X0, y: Yf + H, w: L, h: H, parent: 'front', side: 'below', angle: 178 });
+  face({ id: 'sideL', name: 'Côté gauche', x: X0 - H, y: Yb + H, w: H, h: W, parent: 'base', side: 'left', angle: 90, design: true });
+  face({ id: 'sideLi', name: 'Côté intérieur', x: X0 - 2 * H, y: Yb + H, w: H, h: W, parent: 'sideL', side: 'left', angle: 178 });
+  face({ id: 'sideR', name: 'Côté droit', x: X0 + L, y: Yb + H, w: H, h: W, parent: 'base', side: 'right', angle: 90, design: true });
+  face({ id: 'sideRi', name: 'Côté intérieur', x: X0 + L + H, y: Yb + H, w: H, h: W, parent: 'sideR', side: 'right', angle: 178 });
+  const ear = (id, x, y, par, side) => { const s = side === 'left' ? -1 : 1, x0 = side === 'left' ? x + H : x, ty = y === Yb ? 1 : 0;
+    face({ id, name: 'Oreille', x, y, w: H, h: H, poly: [[x0, y], [x0, y + H], [x0 + s * H, y + H - (ty ? 0 : H * .3)], [x0 + s * H, y + (ty ? H * .3 : 0)]], parent: par, side, angle: 92 }); };
+  ear('earBL', X0 - H, Yb, 'back', 'left'); ear('earBR', X0 + L, Yb, 'back', 'right'); ear('earFL', X0 - H, Yf, 'front', 'left'); ear('earFR', X0 + L, Yf, 'front', 'right');
+  return F;
+}
+const wrapLabel = ({ D, H, O }) => { const w = Math.PI * D; return [{ id: 'label', name: 'Étiquette', x: 0, y: 0, w, h: H, design: true }, ...(O > 0 ? [{ id: 'over', name: 'Recouvrement', x: w, y: 0, w: O, h: H, glue: true }] : [])]; };
+const dimsOk = (d, rules) => { for (const [ok, msg] of rules) if (!ok(d)) return msg; return null; };
+const PACK_MODELS = {
+  'label-rect': { name: 'Étiquette rectangulaire', fam: 'Étiquettes', dims: [['W', 'Largeur', 90], ['H', 'Hauteur', 60], ['R', 'Arrondi des coins', 3]], view: 'flat',
+    faces: d => [{ id: 'label', name: 'Étiquette', x: 0, y: 0, w: d.W, h: d.H, design: true, radius: d.R }], check: d => dimsOk(d, [[d => d.R * 2 <= Math.min(d.W, d.H), 'L’arrondi est plus grand que la moitié de l’étiquette.']]) },
+  'label-round': { name: 'Étiquette ronde', fam: 'Étiquettes', dims: [['D', 'Diamètre', 60]], view: 'flat', faces: d => [{ id: 'label', name: 'Étiquette', x: 0, y: 0, w: d.D, h: d.D, ellipse: true, design: true }] },
+  'label-oval': { name: 'Étiquette ovale', fam: 'Étiquettes', dims: [['W', 'Largeur', 90], ['H', 'Hauteur', 60]], view: 'flat', faces: d => [{ id: 'label', name: 'Étiquette', x: 0, y: 0, w: d.W, h: d.H, ellipse: true, design: true }] },
+  'wrap-bottle': { name: 'Étiquette de bouteille', fam: 'Étiquettes', dims: [['D', 'Diamètre du contenant', 66], ['H', 'Hauteur de l’étiquette', 80], ['O', 'Recouvrement', 8]], view: 'bottle', faces: wrapLabel, wrap: true },
+  'wrap-jar': { name: 'Étiquette de pot', fam: 'Étiquettes', dims: [['D', 'Diamètre du contenant', 85], ['H', 'Hauteur de l’étiquette', 55], ['O', 'Recouvrement', 8]], view: 'jar', faces: wrapLabel, wrap: true },
+  'wrap-can': { name: 'Étiquette de canette', fam: 'Étiquettes', dims: [['D', 'Diamètre du contenant', 66], ['H', 'Hauteur de l’étiquette', 100], ['O', 'Recouvrement', 6]], view: 'can', faces: wrapLabel, wrap: true },
+  'tuck': { name: 'Étui à rabats rentrants', fam: 'Boîtes', dims: [['L', 'Longueur (face)', 60], ['W', 'Profondeur (côté)', 40], ['H', 'Hauteur', 120]], view: 'fold', faces: tuckBox,
+    check: d => dimsOk(d, [[d => d.W >= 12, 'La profondeur doit faire au moins 12 mm pour que les rabats tiennent.'], [d => d.W <= d.L * 2.5, 'La profondeur est trop grande par rapport à la longueur : le rabat ne fermerait pas.']]) },
+  'mailer': { name: 'Boîte postale', fam: 'Boîtes', dims: [['L', 'Largeur', 220], ['W', 'Profondeur', 160], ['H', 'Hauteur', 60]], view: 'fold', faces: mailerBox, up: true,
+    check: d => dimsOk(d, [[d => d.H * 2 < d.W, 'La hauteur doit être moins de la moitié de la profondeur (les côtés intérieurs se replient dans la boîte).'], [d => d.H >= 15, 'La hauteur doit faire au moins 15 mm.']]) },
+};
+const packModel = p => PACK_MODELS[p?.model];
+function packLayout(p) {
+  const M = packModel(p); if (!M) return null;
+  const faces = M.faces(p.d);
+  let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity;
+  for (const f of faces) for (const [x, y] of polyOf(f)) { x0 = Math.min(x0, x); y0 = Math.min(y0, y); x1 = Math.max(x1, x); y1 = Math.max(y1, y); }
+  faces.forEach(f => { f.x -= x0; f.y -= y0; if (f.poly) f.poly = f.poly.map(([x, y]) => [x - x0, y - y0]); });
+  return { faces, w: x1 - x0, h: y1 - y0, M };
+}
+function packError(model, d) {
+  const M = PACK_MODELS[model];
+  for (const [k, l] of M.dims) { const v = d[k], min = k === 'R' || k === 'O' ? 0 : 5; if (!(v >= min) || v > 2000) return `${l} : entre ${min} et 2000 mm.`; }
+  return M.check?.(d) || null;
+}
+// La charnière d'une face avec son parent : un segment (mm)
+function hingeOf(f, faces) {
+  const p = faces.find(q => q.id === f.parent); if (!p) return null;
+  if (f.side === 'above' || f.side === 'below') { const y = f.side === 'above' ? f.y + f.h : f.y; return { axis: 'x', at: y, a: [Math.max(f.x, p.x), y], b: [Math.min(f.x + f.w, p.x + p.w), y] }; }
+  const x = f.side === 'left' ? f.x + f.w : f.x; return { axis: 'y', at: x, a: [x, Math.max(f.y, p.y)], b: [x, Math.min(f.y + f.h, p.y + p.h)] };
+}
+
+// ---------- Le gabarit dans le document ----------
+const packBoard = () => doc.pack && doc.boards.find(b => b.id === doc.pack.board);
+const isGabarit = n => n?.pack === 'gabarit';
+const packOrigin = (p = doc.pack, b = packBoard()) => ({ x: b.x + (p.bleed + 6) * PMM, y: b.y + (p.bleed + 6) * PMM });
+const subsOfPoly = (pts, o) => ({ closed: true, pts: pts.map(([x, y]) => P(o.x + x * PMM, o.y + y * PMM)) });
+function roundRectSubs(f, o) {
+  const r = Math.min(f.radius || 0, f.w / 2, f.h / 2) * PMM, x = o.x + f.x * PMM, y = o.y + f.y * PMM, w = f.w * PMM, h = f.h * PMM;
+  const s = { closed: true, pts: [P(x, y), P(x + w, y), P(x + w, y + h), P(x, y + h)] }; if (r > 0) s.pts.forEach(q => { q.r = r; }); return roundCorners(s);
+}
+function faceSubs(f, o) {
+  if (f.ellipse) { const cx = o.x + (f.x + f.w / 2) * PMM, cy = o.y + (f.y + f.h / 2) * PMM, rx = f.w / 2 * PMM, ry = f.h / 2 * PMM, k = .5523;
+    return { closed: true, pts: [P(cx, cy - ry, 's', -rx * k, 0, rx * k, 0), P(cx + rx, cy, 's', 0, -ry * k, 0, ry * k), P(cx, cy + ry, 's', rx * k, 0, -rx * k, 0), P(cx - rx, cy, 's', 0, ry * k, 0, -ry * k)] }; }
+  if (f.radius) return roundRectSubs(f, o);
+  return subsOfPoly(polyOf(f), o);
+}
+function buildGabarit(p, L, o) {
+  const st = (c, w, dash = []) => [{ ...clone(S.stroke), color: c, width: w * PMM, dash: dash.map(v => v * PMM), cap: 'butt' }];
+  const kids = [], faces = L.faces;
+  const cut = boolSubs(faces.map(f => ({ subs: [faceSubs(f, o)], rule: 'nonzero' })), 'union');
+  if (p.bleed > 0) { const b = LPE.offset.run(cut, { d: p.bleed * PMM, join: 'miter' }); kids.push(mkPath(b, [], st(PK_COL.bleed, .2, [1, 1]), 'Fond perdu')); }
+  faces.filter(f => f.glue).forEach(f => kids.push(mkPath([faceSubs(f, o)], [{ type: 'solid', color: PK_COL.glue, opacity: .22, on: true }], [], 'Zone de colle')));
+  faces.filter(f => f.design && p.safe > 0).forEach(f => {
+    const s = p.safe, g = { ...f, x: f.x + s, y: f.y + s, w: f.w - 2 * s, h: f.h - 2 * s, radius: Math.max(0, (f.radius || 0) - s), poly: null };
+    if (g.w > 0 && g.h > 0) kids.push(mkPath([faceSubs(g, o)], [], st(PK_COL.safe, .2, [.6, .8]), 'Zone de sécurité'));
+  });
+  const folds = faces.map(f => hingeOf(f, faces)).filter(Boolean).map(h => ({ closed: false, pts: [P(o.x + h.a[0] * PMM, o.y + h.a[1] * PMM), P(o.x + h.b[0] * PMM, o.y + h.b[1] * PMM)] }));
+  if (L.M.wrap && faces[1]) folds.push({ closed: false, pts: [P(o.x + faces[1].x * PMM, o.y), P(o.x + faces[1].x * PMM, o.y + faces[1].h * PMM)] });
+  if (folds.length) kids.push(mkPath(folds, [], st(L.M.wrap ? PK_COL.glue : PK_COL.fold, .3, L.M.wrap ? [.8, .8] : [3, 1.5]), L.M.wrap ? 'Début du recouvrement' : 'Pli'));
+  kids.push(mkPath(cut, [], st(PK_COL.cut, .3), 'Coupe'));
+  // noms des faces, sens de lecture et cotes
+  faces.filter(f => f.design || f.glue).forEach(f => {
+    const fs = clamp(Math.min(f.w, f.h) * .09, 2.2, 5) * PMM, cx = o.x + (f.x + f.w / 2) * PMM, cy = o.y + (f.y + f.h / 2) * PMM;
+    const t = mkText(cx, cy, `${f.name}${f.design ? ' ↑' : ''}\n${round(f.w, 1).toString().replace('.', ',')} × ${round(f.h, 1).toString().replace('.', ',')} mm`, { size: fs, align: 'center', lh: 1.3, fills: [{ type: 'solid', color: PK_COL.text, opacity: .75, on: true }], name: 'Nom de face' });
+    t.m = mul(mTrans(cx, cy), mul(mRot(f.rot || 0), mTrans(0, -fs * .3))); kids.push(t);
+  });
+  const g = mkGroup(kids, 'Gabarit (ne s’imprime pas)'); g.pack = 'gabarit'; g.locked = true; return g;
+}
+// Les faces en unités du document
+const absFaces = (L, o) => L.faces.map(f => ({ ...f, X: o.x + f.x * PMM, Y: o.y + f.y * PMM, Wd: f.w * PMM, Hd: f.h * PMM }));
+const faceAt = (fs, x, y) => fs.filter(f => f.design || f.glue).find(f => x >= f.X && x <= f.X + f.Wd && y >= f.Y && y <= f.Y + f.Hd) || fs.find(f => x >= f.X && x <= f.X + f.Wd && y >= f.Y && y <= f.Y + f.Hd);
+const designNodes = () => { const b = packBoard(); if (!b) return []; return doc.nodes.filter(n => !isGabarit(n) && !n.hidden && (() => { const q = bounds(n); return q && q.x < b.x + b.w && q.x + q.w > b.x && q.y < b.y + b.h && q.y + q.h > b.y; })()); };
+
+// Pose ou recalcule le packaging. Le design déjà posé suit sa face (même position relative).
+function packApply(next, label) {
+  const err = packError(next.model, next.d); if (err) { toast(err); return false; }
+  const old = doc.pack && packLayout(doc.pack), oldO = old && packOrigin(), oldF = old && absFaces(old, oldO);
+  const L = packLayout(next); let b = doc.boards.find(q => q.id === next.board);
+  if (!b) { const u = unionBox(doc.boards); b = { id: uid(), name: L.M.name, x: Math.round(u.x + u.w + 200), y: u.y, w: 10, h: 10, bg: '#FFFFFF' }; doc.boards.push(b); next.board = b.id; }
+  const keepNodes = oldF ? designNodes() : [];
+  doc.pack = next; b.name = L.M.name; b.w = Math.ceil((L.w + 2 * (next.bleed + 6)) * PMM); b.h = Math.ceil((L.h + 2 * (next.bleed + 6)) * PMM);
+  const o = packOrigin(next, b), nf = absFaces(L, o);
+  if (oldF) keepNodes.forEach(n => {
+    if (n.packFond) { const s = fondSubs(n.packFond, next, L, o); if (s) { n.subs = s; return; } }
+    const q = bounds(n), cx = q.x + q.w / 2, cy = q.y + q.h / 2, f = faceAt(oldF, cx, cy); if (!f) return;
+    const g = nf.find(z => z.id === f.id) || nf.find(z => z.design); if (!g) return;
+    const nx = g.X + (cx - f.X) / f.Wd * g.Wd, ny = g.Y + (cy - f.Y) / f.Hd * g.Hd; transform(n, mTrans(nx - cx, ny - cy));
+  });
+  doc.nodes = doc.nodes.filter(n => !isGabarit(n)); doc.nodes.push(buildGabarit(next, L, o));
+  commit(label || 'Packaging'); PK.tex = null; return true;
+}
+
+// ---------- Codes ----------
+function packAddCode(kind, value) {
+  const b = packBoard() || doc.boards[0], L = doc.pack && packLayout(doc.pack), o = doc.pack ? packOrigin() : { x: b.x, y: b.y };
+  const f = L && absFaces(L, o).find(z => z.id === 'back') || L && absFaces(L, o).find(z => z.design);
+  const x = f ? f.X + f.Wd * .5 : b.x + b.w / 2, y = f ? f.Y + f.Hd * .6 : b.y + b.h / 2;
+  let g; try { g = kind === 'ean' ? mkEan(value, 0, 0) : mkQr(value, 0, 0); } catch (e) { toast(e.message); return; }
+  const q = bounds(g); transform(g, mTrans(x - q.w / 2 - q.x, y - q.h / 2 - q.y));
+  const i = doc.nodes.findIndex(isGabarit); doc.nodes.splice(i < 0 ? doc.nodes.length : i, 0, g); S.sel = new Set([g.id]);
+  commit(kind === 'ean' ? 'Code-barres' : 'QR code');
+}
+function packRecode(n, value) { // change la valeur d'un code déjà posé, à la même place et à la même taille
+  const q = bounds(n); let g;
+  try { g = n.code.type === 'ean13' ? mkEan(value, 0, 0, n.code.scale) : mkQr(value, 0, 0, n.code.size); } catch (e) { toast(e.message); return; }
+  const r = bounds(g); transform(g, mul(mTrans(q.x, q.y), mul(mScale(q.w / r.w, q.h / r.h), mTrans(-r.x, -r.y))));
+  const at = locate(n.id); if (!at) return; g.id = n.id; g.name = n.name; at.list.splice(at.i, 1, g); commit('Modifier le code');
+}
+
+// ---------- Contrôles avant impression ----------
+const fontSeen = new Map();
+function fontThere(font) { // une police absente retombe sur la police de secours : même largeur que la secours seule
+  if (!font || /^(sans-serif|serif|monospace|system-ui|cursive)$/i.test(font)) return true;
+  if (fontSeen.has(font)) return fontSeen.get(font);
+  const x = document.createElement('canvas').getContext('2d'), t = 'mmmmmmmmmmlli WQ@#0123', w = f => { x.font = '40px ' + f; return x.measureText(t).width; };
+  const ok = ['monospace', 'serif', 'sans-serif'].some(g => Math.abs(w(`"${font}", ${g}`) - w(g)) > .5) || document.fonts.check(`12px "${font}"`) && [...document.fonts].some(f => f.family.replace(/["']/g, '') === font && f.status === 'loaded');
+  fontSeen.set(font, ok); return ok;
+}
+const lum = h => { const [r, g, b] = hexRgb(col(h)).map(v => v / 255); return .2126 * r + .7152 * g + .0722 * b; };
+function packChecks() {
+  const p = doc.pack, L = packLayout(p), o = packOrigin(), fs = absFaces(L, o), out = [], seen = new Set();
+  const add = (level, msg, node) => { const k = msg + (node?.id || ''); if (!seen.has(k)) { seen.add(k); out.push({ level, msg, node }); } };
+  const mm = v => round(v / PMM, 1).toString().replace('.', ',');
+  const inside = (q, f, s) => { const x0 = f.X + s, y0 = f.Y + s, x1 = f.X + f.Wd - s, y1 = f.Y + f.Hd - s; return q.x >= x0 - .01 && q.y >= y0 - .01 && q.x + q.w <= x1 + .01 && q.y + q.h <= y1 + .01; };
+  const over = (q, f) => q.x < f.X + f.Wd - .5 && q.x + q.w > f.X + .5 && q.y < f.Y + f.Hd - .5 && q.y + q.h > f.Y + .5;
+  const nodes = designNodes(), safe = p.safe * PMM, colors = new Set();
+  for (const n of nodes) {
+    const q = bounds(n); if (!q) continue; const big = fs.some(f => f.design && q.w * q.h >= f.Wd * f.Hd * .6);
+    const f = faceAt(fs, q.x + q.w / 2, q.y + q.h / 2);
+    if (!big) {
+      if (!f) add('alerte', `« ${n.name} » est en dehors du gabarit.`, n);
+      else if (f.design && !inside(q, f, safe)) add('alerte', `« ${n.name} » sort de la zone de sécurité de « ${f.name} » (${mm(safe)} mm du bord).`, n);
+    }
+    if (!n.packFond) fs.filter(z => z.glue).forEach(z => { if (over(q, z)) add('alerte', `« ${n.name} » touche la zone de colle : l’encre peut empêcher la colle de prendre.`, n); });
+    // dans les groupes : textes, images, codes
+    const walk = m => {
+      if (m.hidden) return;
+      if (m.code?.type === 'ean13') {
+        const v = eanValid(m.code.value); if (!v.ok) add('bloquant', `Code-barres invalide : ${v.msg}`, n);
+        const w = bounds(m).w / PMM; if (w < 37.29 * .8 - .05) add('alerte', `Code-barres trop petit (${round(w / 37.29 * 100)} % ; au moins 80 % pour bien se scanner).`, n);
+        const bars = m.children?.find(c => c.name === 'Barres'), bg = m.children?.find(c => c.name === 'Marge blanche');
+        const c1 = bars?.fills?.find(isOn)?.color, c0 = bg?.fills?.find(isOn)?.color || '#FFFFFF';
+        if (!bg || bg.hidden) add('alerte', 'Le code-barres n’a plus sa marge blanche.', n);
+        else if (c1 && lum(c0) - lum(c1) < .5) add('alerte', 'Code-barres peu contrasté : barres foncées sur fond clair.', n);
+      }
+      if (m.code?.type === 'qr' && bounds(m).w / PMM < 12) add('alerte', 'QR code petit (moins de 12 mm) : il peut mal se scanner.', n);
+      if (m.type === 'text') {
+        const k = Math.hypot(m.m[0], m.m[1]), sizes = [m.size, ...(m.spans || []).map(s => s.size).filter(Boolean)];
+        const pt = Math.min(...sizes) * k / PMM * 72 / 25.4; if (pt < p.minPt) add('alerte', `Texte trop petit dans « ${n.name} » : ${round(pt, 1).toString().replace('.', ',')} pt (seuil ${p.minPt} pt).`, n);
+        for (const font of new Set([m.font, ...(m.spans || []).map(s => s.font).filter(Boolean)])) if (!fontThere(font)) add('bloquant', `Police manquante : ${font}.`, n);
+      }
+      if (m.type === 'pixel') {
+        const c = canvasOf(m), wIn = m.w * Math.hypot(m.m[0], m.m[1]) / 96; const dpi = c ? c.width / wIn : 0;
+        if (c && dpi < 300) add('alerte', `Image en ${Math.round(dpi)} dpi à taille réelle dans « ${n.name} » (300 dpi conseillés).`, n);
+      }
+      for (const pnt of [...(m.fills || []), ...(m.strokes || [])]) if (isOn(pnt)) (pnt.stops ? pnt.stops.map(s => s.c) : [pnt.color]).forEach(c => c && colors.add(col(c) + '|' + n.id));
+      m.children?.forEach(walk);
+    };
+    walk(n);
+  }
+  // fond perdu : un fond qui arrive au bord de coupe doit dépasser de la valeur du fond perdu
+  const b = packBoard(), boardBg = b.bg && col(b.bg).toUpperCase() !== '#FFFFFF';
+  if (!boardBg && p.bleed > 0) for (const n of nodes) {
+    const q = bounds(n); if (!q) continue;
+    for (const f of fs.filter(z => z.design)) {
+      if (!over(q, f)) continue;
+      const hinge = side => fs.some(z => (z.parent === f.id && z.side === side) || (f.parent === z.id && f.side === { above: 'below', below: 'above', left: 'right', right: 'left' }[side]));
+      const e = .3 * PMM, need = p.bleed * PMM - .1 * PMM;
+      const miss = (!hinge('left') && q.x <= f.X + e && q.x > f.X - need) || (!hinge('right') && q.x + q.w >= f.X + f.Wd - e && q.x + q.w < f.X + f.Wd + need)
+        || (!hinge('above') && q.y <= f.Y + e && q.y > f.Y - need) || (!hinge('below') && q.y + q.h >= f.Y + f.Hd - e && q.y + q.h < f.Y + f.Hd + need);
+      if (miss) add('alerte', `Fond perdu manquant : « ${n.name} » s’arrête au bord de coupe de « ${f.name} » ; fais-le dépasser de ${mm(p.bleed * PMM)} mm.`, n);
+    }
+  }
+  // couleurs difficiles en CMJN (au plus 40 couleurs vérifiées)
+  let k = 0; const done = new Set();
+  for (const e of colors) { const [c, id] = e.split('|'); if (done.has(c) || k++ > 40) continue; done.add(c); try { const r = toCmyk(hexRgb(c)); if (r.dE > 6) add('alerte', `La couleur ${c} ne s’imprime pas fidèlement en CMJN (écart ${round(r.dE, 1).toString().replace('.', ',')}).`, nodeOf(id)); } catch { /* conversion indisponible */ } }
+  return out.sort((a, b) => (a.level === 'bloquant' ? 0 : 1) - (b.level === 'bloquant' ? 0 : 1));
+}
+
+// ---------- Aperçu 3D (dessiné sur une toile, projection orthographique) ----------
+const PK = { on: false, yaw: -32, pitch: -20, zoom: 1, fold: 1, finish: 'mat', tex: null, texKey: '', open3d: true, big: false, fam: 'Tous', checks: null };
+const V3 = { sub: (a, b) => [a[0] - b[0], a[1] - b[1], a[2] - b[2]], add: (a, b) => [a[0] + b[0], a[1] + b[1], a[2] + b[2]], k: (a, s) => [a[0] * s, a[1] * s, a[2] * s],
+  cross: (a, b) => [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]], dot: (a, b) => a[0] * b[0] + a[1] * b[1] + a[2] * b[2], norm: a => { const l = Math.hypot(...a) || 1; return [a[0] / l, a[1] / l, a[2] / l]; } };
+// matrices 3 × 4 : [r00 r01 r02 tx | r10 r11 r12 ty | r20 r21 r22 tz]
+const M3I = [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0];
+const m3 = (A, B) => { const o = []; for (let r = 0; r < 3; r++) { for (let c = 0; c < 3; c++) o[r * 4 + c] = A[r * 4] * B[c] + A[r * 4 + 1] * B[4 + c] + A[r * 4 + 2] * B[8 + c]; o[r * 4 + 3] = A[r * 4] * B[3] + A[r * 4 + 1] * B[7] + A[r * 4 + 2] * B[11] + A[r * 4 + 3]; } return o; };
+const m3p = (M, p) => [M[0] * p[0] + M[1] * p[1] + M[2] * p[2] + M[3], M[4] * p[0] + M[5] * p[1] + M[6] * p[2] + M[7], M[8] * p[0] + M[9] * p[1] + M[10] * p[2] + M[11]];
+const m3v = (M, p) => [M[0] * p[0] + M[1] * p[1] + M[2] * p[2], M[4] * p[0] + M[5] * p[1] + M[6] * p[2], M[8] * p[0] + M[9] * p[1] + M[10] * p[2]];
+const rX = a => { const c = Math.cos(a), s = Math.sin(a); return [1, 0, 0, 0, 0, c, -s, 0, 0, s, c, 0]; };
+const rY = a => { const c = Math.cos(a), s = Math.sin(a); return [c, 0, s, 0, 0, 1, 0, 0, -s, 0, c, 0]; };
+const tr = (x, y, z = 0) => [1, 0, 0, x, 0, 1, 0, y, 0, 0, 1, z];
+// Les primitives : { tex: poly (mm du gabarit) + repère 3D o/ux/uy } ou { pts: points 3D, color }
+function packPrims(L, fold) {
+  const M = L.M, out = [];
+  if (M.view === 'fold' || M.view === 'flat') {
+    const W = new Map(), faces = L.faces;
+    const world = f => {
+      if (W.has(f.id)) return W.get(f.id);
+      const p = faces.find(q => q.id === f.parent); let m = M3I;
+      if (p) { const h = hingeOf(f, faces), a = f.angle * fold * Math.PI / 180, sgn = f.side === 'above' || f.side === 'right' ? 1 : -1;
+        const R = h.axis === 'x' ? m3(tr(0, h.at), m3(rX(sgn * a), tr(0, -h.at))) : m3(tr(h.at, 0), m3(rY(sgn * a), tr(-h.at, 0))); m = m3(world(p), R); }
+      W.set(f.id, m); return m;
+    };
+    for (const f of faces) { const m = world(f); out.push({ poly: polyOf(f.radius ? { ...f, poly: roundPoly(f) } : f), o: m3p(m, [0, 0, 0]), ux: m3v(m, [1, 0, 0]), uy: m3v(m, [0, 1, 0]), face: f }); }
+    return out;
+  }
+  // étiquette enroulée sur son contenant (axe vertical, avant vers +z)
+  const lab = L.faces[0], R = lab.w / Math.PI / 2, H = lab.h, N = 72, over = L.faces[1];
+  const Lw = lab.w + (over ? over.w : 0), seg = Lw / Math.ceil(Lw / (lab.w / N));
+  for (let x = 0; x < Lw - 1e-6; x += seg) {
+    const x1 = Math.min(Lw, x + seg), r = R + (x >= lab.w ? .25 : .12), ph = v => v / lab.w * Math.PI * 2 - Math.PI;
+    const A = [r * Math.sin(ph(x)), 0, r * Math.cos(ph(x))], B = [r * Math.sin(ph(x1)), 0, r * Math.cos(ph(x1))];
+    const ux = V3.k(V3.sub(B, A), 1 / (x1 - x)), o = V3.sub(A, V3.k(ux, x));
+    out.push({ poly: [[x, 0], [x1, 0], [x1, H], [x, H]], o, ux, uy: [0, 1, 0], strip: true });
+  }
+  // le contenant : anneaux (rayon, hauteur) du haut vers le bas, en mm, l'étiquette allant de 0 à H
+  const v = M.view, Rc = R - .05, rings = v === 'bottle' ? [[0, -H * .95], [Rc * .32, -H * .95], [Rc * .32, -H * .62], [Rc * .38, -H * .58], [Rc * .4, -H * .5], [Rc * .92, -H * .2], [Rc, -H * .08], [Rc, H * 1.06], [Rc * .96, H * 1.12], [0, H * 1.12]]
+    : v === 'jar' ? [[0, -H * .34], [Rc * 1.03, -H * .34], [Rc * 1.03, -H * .1], [Rc, -H * .06], [Rc, H * 1.08], [Rc * .97, H * 1.13], [0, H * 1.13]]
+    : [[0, -H * .1], [Rc * .82, -H * .1], [Rc * .85, -H * .06], [Rc, -H * .01], [Rc, H * 1.01], [Rc * .86, H * 1.07], [0, H * 1.07]];
+  const color = v === 'bottle' ? [86, 128, 104, .55] : v === 'jar' ? [235, 236, 232, .92] : [196, 202, 208, 1];
+  for (let i = 0; i < rings.length - 1; i++) for (let j = 0; j < 40; j++) {
+    const a0 = j / 40 * Math.PI * 2, a1 = (j + 1) / 40 * Math.PI * 2, [r0, y0] = rings[i], [r1, y1] = rings[i + 1];
+    const pt = (r, y, a) => [r * Math.sin(a), y, r * Math.cos(a)];
+    const pts = [pt(r0, y0, a0), pt(r0, y0, a1), pt(r1, y1, a1), pt(r1, y1, a0)];
+    out.push({ pts: r0 < 1e-6 ? [pts[0], pts[2], pts[3]] : r1 < 1e-6 ? [pts[0], pts[1], pts[2]] : pts, color, metal: v === 'can' });
+  }
+  return out;
+}
+const roundPoly = f => { const r = Math.min(f.radius, f.w / 2, f.h / 2), o = []; if (!r) return rectPoly(f);
+  for (const [cx, cy, a0] of [[f.x + f.w - r, f.y + r, -90], [f.x + f.w - r, f.y + f.h - r, 0], [f.x + r, f.y + f.h - r, 90], [f.x + r, f.y + r, 180]]) for (let i = 0; i <= 8; i++) { const a = (a0 + i * 90 / 8) * Math.PI / 180; o.push([cx + Math.cos(a) * r, cy + Math.sin(a) * r]); }
+  return o; };
+
+// La texture : le design du plan de travail, sans le gabarit, en mm du gabarit
+function packTexture(L) {
+  const b = packBoard(), key = hist.cur + '|' + JSON.stringify(doc.pack) + '|' + (b?.bg || '');
+  if (PK.tex && PK.texKey === key) return PK.tex;
+  const s = Math.min(8, 3000 / Math.max(L.w, L.h)), c = PK.tex?.c || document.createElement('canvas'); c.width = Math.ceil(L.w * s); c.height = Math.ceil(L.h * s);
+  const x = c.getContext('2d'); x.setTransform(1, 0, 0, 1, 0, 0); x.clearRect(0, 0, c.width, c.height);
+  const o = packOrigin(), k = s / PMM;
+  if (b.bg && col(b.bg).toUpperCase() !== '#FFFFFF') { x.fillStyle = col(b.bg); x.fillRect(0, 0, c.width, c.height); }
+  drawDoc(x, [k, 0, 0, k, -o.x * k, -o.y * k], { bg: false, nodes: doc.nodes.filter(n => !isGabarit(n)) });
+  PK.tex = { c, s }; PK.texKey = key; return PK.tex;
+}
+const PAPER = { mat: '#F4F2EC', brillant: '#F7F6F2', kraft: '#B9905F', blanc: '#FAFAF7' };
+function render3D(cv, { transparent = false } = {}) {
+  const L = doc.pack && packLayout(doc.pack); const x = cv.getContext('2d'), Wc = cv.width, Hc = cv.height; x.setTransform(1, 0, 0, 1, 0, 0); x.clearRect(0, 0, Wc, Hc);
+  if (!transparent) { const g = x.createRadialGradient(Wc / 2, Hc * .45, 0, Wc / 2, Hc / 2, Math.max(Wc, Hc) * .7); g.addColorStop(0, '#F3F5F7'); g.addColorStop(1, '#D8DEE4'); x.fillStyle = g; x.fillRect(0, 0, Wc, Hc); }
+  if (!L) return;
+  const tex = packTexture(L), fold = L.M.view === 'fold' ? PK.fold : 0, prims = packPrims(L, fold);
+  // centre et taille
+  const pts = []; prims.forEach(q => { if (q.pts) pts.push(...q.pts); else q.poly.forEach(([u, v]) => pts.push(V3.add(q.o, V3.add(V3.k(q.ux, u), V3.k(q.uy, v))))); });
+  const lo = [0, 1, 2].map(i => Math.min(...pts.map(p => p[i]))), hi = [0, 1, 2].map(i => Math.max(...pts.map(p => p[i]))), c = V3.k(V3.add(lo, hi), .5);
+  const pre = L.M.up && fold > .5 ? m3(rY(Math.PI), rX(-Math.PI / 2)) : M3I; // la boîte postale : le fond en bas, l'avant vers nous
+  const view = m3(rX(PK.pitch * Math.PI / 180), m3(rY(PK.yaw * Math.PI / 180), m3(pre, tr(-c[0], -c[1], -c[2]))));
+  const rad = Math.max(...pts.map(p => Math.hypot(...V3.sub(p, c)))) || 1, sc = Math.min(Wc, Hc) * .42 / rad * PK.zoom;
+  const scr = p => { const q = m3p(view, p); return [Wc / 2 + q[0] * sc, Hc / 2 + q[1] * sc, q[2]]; };
+  const light = V3.norm([-.35, -.55, .75]), paper = PAPER[PK.finish] || PAPER.mat;
+  const list = prims.map(q => {
+    if (q.pts) { const s = q.pts.map(scr), c3 = V3.k(q.pts.reduce((a, p) => V3.add(a, p), [0, 0, 0]), 1 / q.pts.length);
+      let n = V3.norm(m3v(view, V3.cross(V3.sub(q.pts[1], q.pts[0]), V3.sub(q.pts[q.pts.length - 1], q.pts[0]))));
+      const out = m3v(view, [c3[0], 0, c3[2]]); if (V3.dot(n, out) < 0 && Math.hypot(c3[0], c3[2]) > 1e-3) n = V3.k(n, -1); // la normale vers l'extérieur du contenant
+      return { q, s, z: s.reduce((a, p) => a + p[2], 0) / s.length, n }; }
+    const s0 = scr(q.o), sx = scr(V3.add(q.o, q.ux)), sy = scr(V3.add(q.o, q.uy)), n = V3.norm(m3v(view, V3.cross(q.ux, q.uy)));
+    const cz = q.poly.reduce((a, [u, v]) => a + scr(V3.add(q.o, V3.add(V3.k(q.ux, u), V3.k(q.uy, v))))[2], 0) / q.poly.length;
+    return { q, a: [sx[0] - s0[0], sx[1] - s0[1], sy[0] - s0[0], sy[1] - s0[1], s0[0], s0[1]], z: cz, n, outer: q.face ? q.face.design && !q.face.inner : true };
+  });
+  // étiquette enroulée : ce qui est de dos d'abord, puis le verre de face, puis l'étiquette de face (elle est posée sur le verre)
+  const rank = it => L.M.wrap ? (it.n[2] < 0 ? 0 : it.s ? 1 : 2) : fold > .9 ? (it.outer ? 1 : 0) : 0; // boîte fermée : les rabats intérieurs d'abord
+  list.sort((a, b) => rank(a) - rank(b) || a.z - b.z);
+  // ombre au sol
+  if (!transparent) { const ys = pts.map(p => scr(p)[1]), xs = pts.map(p => scr(p)[0]), y = Math.max(...ys), w = (Math.max(...xs) - Math.min(...xs)) / 2;
+    x.save(); x.fillStyle = 'rgba(20,32,43,.18)'; x.filter = `blur(${Math.round(Math.min(Wc, Hc) * .025)}px)`; x.beginPath(); x.ellipse((Math.max(...xs) + Math.min(...xs)) / 2, y + Hc * .01, w * .85, Math.max(6, w * .1), 0, 0, 7); x.fill(); x.restore(); }
+  for (const it of list) {
+    const front = it.n[2] >= 0, n = front ? it.n : V3.k(it.n, -1), sh = .58 + .42 * Math.max(0, V3.dot(n, light));
+    if (it.s) { // contenant
+      const [r, g, b, al] = it.q.color, spec = it.q.metal ? Math.pow(Math.max(0, n[0] * .3 + n[2] * .95), 14) * .7 : Math.pow(Math.max(0, V3.dot(n, V3.norm(V3.add(light, [0, 0, 1])))), 30) * .5;
+      x.setTransform(1, 0, 0, 1, 0, 0); x.beginPath(); it.s.forEach(([px, py], i) => i ? x.lineTo(px, py) : x.moveTo(px, py)); x.closePath();
+      x.fillStyle = `rgba(${Math.min(255, r * sh + 255 * spec)},${Math.min(255, g * sh + 255 * spec)},${Math.min(255, b * sh + 255 * spec)},${al})`; x.fill(); x.strokeStyle = x.fillStyle; x.lineWidth = .6; x.stroke(); continue;
+    }
+    const [a, b, cc, d, e, f] = it.a; if (Math.abs(a * d - b * cc) < 1e-6) continue;
+    x.save(); x.setTransform(a, b, cc, d, e, f);
+    x.beginPath(); it.q.poly.forEach(([u, v], i) => i ? x.lineTo(u, v) : x.moveTo(u, v)); x.closePath();
+    x.fillStyle = front ? paper : (PK.finish === 'kraft' ? '#A88354' : '#E9E6DE'); x.fill();
+    if (front) { x.save();
+      if (it.q.strip) { const e = .8 / (Math.hypot(a, b) || 1), [[u0, v0], [u1], , [, v1]] = it.q.poly; x.beginPath(); x.rect(u0 - e, v0, u1 - u0 + 2 * e, v1 - v0); } // chaque bande déborde d'un pixel : pas de jour entre elles
+      x.clip(); if (PK.finish === 'kraft') x.globalCompositeOperation = 'multiply'; x.drawImage(tex.c, 0, 0, tex.c.width, tex.c.height, 0, 0, tex.c.width / tex.s, tex.c.height / tex.s); x.restore();
+      if (it.q.strip) { x.beginPath(); it.q.poly.forEach(([u, v], i) => i ? x.lineTo(u, v) : x.moveTo(u, v)); x.closePath(); } }
+    x.fillStyle = `rgba(10,18,26,${(1 - sh) * .85})`; x.fill();
+    if (front && PK.finish === 'brillant') { const sp = Math.pow(Math.max(0, V3.dot(n, V3.norm(V3.add(light, [0, 0, 1])))), 24); if (sp > .02) { x.fillStyle = `rgba(255,255,255,${sp * .5})`; x.fill(); } }
+    if (!it.q.strip) { x.lineWidth = 1 / Math.sqrt(Math.abs(a * d - b * cc)); x.strokeStyle = 'rgba(20,30,40,.25)'; x.stroke(); } x.restore();
+  }
+}
+
+// ---------- Interface ----------
+let pkRoot = null, pkView = null, pkCanvas = null, pkRaf = 0;
+function packToggle(on) {
+  PK.on = on; document.body.classList.toggle('mode-pack', on);
+  const [bS, , bP] = document.querySelectorAll('.bascule button'); bS?.setAttribute('aria-pressed', String(!on)); bP?.setAttribute('aria-pressed', String(on));
+  try { localStorage.setItem('tangente-mode', on ? 'packaging' : ''); } catch { /* stockage indisponible */ }
+  if (on) { packPanel(); const b = packBoard(); if (b) fitBox(b, 60); }
+  dispatchEvent(new Event('resize')); refresh(); packTick();
+}
+function packTick() { // l'aperçu suit le document
+  cancelAnimationFrame(pkRaf); if (!PK.on) return;
+  pkRaf = requestAnimationFrame(() => { setTimeout(packTick, 120); try { if (doc && pkCanvas && PK.open3d && doc.pack) { const r = pkCanvas.getBoundingClientRect(), d = devicePixelRatio || 1, w = Math.round(r.width * d), h = Math.round(r.height * d);
+    const key = [w, h, hist.cur, PK.yaw, PK.pitch, PK.zoom, PK.fold, PK.finish, JSON.stringify(doc.pack), packBoard()?.bg].join();
+    if (w && h && key !== pkCanvas.dataset.k) { pkCanvas.width = w; pkCanvas.height = h; pkCanvas.dataset.k = key; render3D(pkCanvas); } } } catch (e) { console.warn('Aperçu 3D', e); } });
+}
+const pkSec = (title, ...c) => el('section', { class: 'pk-sec' }, el('h3', {}, title), ...c);
+function packPanel() {
+  if (!pkRoot) {
+    pkRoot = el('aside', { id: 'pack', 'aria-label': 'Packaging' }); $('#scene').append(pkRoot);
+    pkCanvas = el('canvas', { class: 'pk-3d', 'aria-label': 'Aperçu 3D du packaging (glisse pour tourner, molette pour zoomer)' });
+    pkView = el('div', { class: 'pk-vue' }); $('#scene').append(pkView);
+    let drag = null;
+    pkCanvas.addEventListener('pointerdown', e => { drag = { x: e.clientX, y: e.clientY, yaw: PK.yaw, pitch: PK.pitch }; pkCanvas.setPointerCapture(e.pointerId); });
+    pkCanvas.addEventListener('pointermove', e => { if (!drag) return; PK.yaw = drag.yaw + (e.clientX - drag.x) * .5; PK.pitch = clamp(drag.pitch - (e.clientY - drag.y) * .5, -89, 89); });
+    pkCanvas.addEventListener('pointerup', () => { drag = null; });
+    pkCanvas.addEventListener('wheel', e => { e.preventDefault(); PK.zoom = clamp(PK.zoom * (e.deltaY < 0 ? 1.1 : 1 / 1.1), .3, 4); }, { passive: false });
+    pkCanvas.addEventListener('dblclick', () => { PK.yaw = -32; PK.pitch = -20; PK.zoom = 1; });
+  }
+  if (pkRoot.contains(document.activeElement) && document.activeElement.tagName === 'INPUT') return; // pas pendant la saisie
+  const p = doc.pack, M = packModel(p);
+  pkRoot.replaceChildren(el('div', { class: 'pk-tete' }, el('h2', {}, 'Packaging'), p && el('span', { class: 'pk-modele' }, M.name)), ...(p ? [dimsSec(p, M), fondSec(p), codesSec(), checksSec(), exportSec(p)] : [modelsSec()]));
+  // fenêtre 3D
+  pkView.hidden = !p || !PK.open3d; pkView.classList.toggle('grand', PK.big);
+  if (p) {
+    const vb = (l, y, pi) => el('button', { type: 'button', class: 'btn petit', onclick: () => { PK.yaw = y; PK.pitch = pi; } }, l);
+    pkView.replaceChildren(el('div', { class: 'pk-vue-tete' }, el('strong', {}, 'Aperçu 3D'), vb('Face', 0, 0), vb('Dos', 180, 0), vb('Côté', -90, 0), vb('Dessus', 0, -88), vb('3/4', -32, -20),
+      el('span', { class: 'esp' }), el('button', { type: 'button', class: 'btn petit', onclick: () => { PK.big = !PK.big; packPanel(); } }, PK.big ? 'Réduire' : 'Agrandir'), ib('close', 'Fermer l’aperçu', () => { PK.open3d = false; packPanel(); })),
+      pkCanvas,
+      el('div', { class: 'pk-vue-pied' }, M.view === 'fold' && el('label', { class: 'curseur' }, el('span', {}, 'Plier'), (() => { const i = el('input', { type: 'range', min: 0, max: 100, value: Math.round(PK.fold * 100), 'aria-label': 'Plier la boîte' }); i.addEventListener('input', () => { PK.fold = i.value / 100; }); return i; })()),
+        pick('Rendu', PK.finish, [['mat', 'Mat'], ['brillant', 'Brillant'], ['kraft', 'Kraft'], ['blanc', 'Carton blanc']], v => { PK.finish = v; })));
+  }
+}
+function modelsSec() {
+  const fams = ['Tous', 'Étiquettes', 'Boîtes'];
+  const prev = id => { const L = packLayout({ model: id, d: Object.fromEntries(PACK_MODELS[id].dims.map(([k, , v]) => [k, v])) }), s = 100 / Math.max(L.w, L.h);
+    const svg = document.createElementNS('http://www.w3.org/2000/svg', 'svg'); svg.setAttribute('viewBox', `-4 -4 ${L.w * s + 8} ${L.h * s + 8}`); svg.setAttribute('aria-hidden', 'true');
+    svg.innerHTML = L.faces.map(f => `<polygon points="${polyOf(f.radius ? { ...f, poly: roundPoly(f) } : f).map(([x, y]) => `${x * s},${y * s}`).join(' ')}" class="${f.glue ? 'colle' : f.design ? 'face' : 'rabat'}"/>`).join(''); return svg; };
+  return pkSec('Choisis un modèle',
+    el('div', { class: 'seg pk-fam', role: 'group', 'aria-label': 'Familles' }, fams.map(f => el('button', { type: 'button', 'aria-pressed': String(PK.fam === f), onclick: () => { PK.fam = f; packPanel(); } }, f))),
+    el('div', { class: 'pk-modeles' }, Object.entries(PACK_MODELS).filter(([, m]) => PK.fam === 'Tous' || m.fam === PK.fam).map(([id, m]) =>
+      el('button', { type: 'button', class: 'pk-carte', onclick: () => packCreate(id) }, prev(id), el('span', {}, m.name)))),
+    el('p', { class: 'vide' }, 'Le gabarit arrive sur un nouveau plan de travail ; ton dessin actuel ne bouge pas.'));
+}
+function packCreate(id, keep) {
+  const M = PACK_MODELS[id], d0 = Object.fromEntries(M.dims.map(([k, , v]) => [k, v])), d1 = Object.fromEntries(M.dims.map(([k, , v]) => [k, keep?.d?.[k] ?? v])), d = packError(id, d1) ? d0 : d1; // les cotes gardées si elles vont au nouveau modèle
+  const ok = packApply({ model: id, d, bleed: keep?.bleed ?? 3, safe: keep?.safe ?? 3, minPt: keep?.minPt ?? 6, board: keep?.board || null }, keep ? 'Changer de modèle' : 'Nouveau packaging : ' + M.name);
+  if (ok) { PK.checks = null; const b = packBoard(); if (b) fitBox(b, 60); packPanel(); }
+}
+function dimsSec(p, M) {
+  const set = (k, v, top) => { const n = clone(p); if (top) n[k] = v; else n.d[k] = v; const err = packError(n.model, n.d); if (err) { toast(err); packPanel(); return; } packApply(n, 'Dimensions du packaging'); packPanel(); };
+  const L = packLayout(p), info = M.wrap ? `Largeur de l’étiquette : π × ${fr(p.d.D)} + ${fr(p.d.O)} = ${fr(Math.PI * p.d.D + p.d.O)} mm` : `Gabarit à plat : ${fr(L.w)} × ${fr(L.h)} mm`;
+  return pkSec('Dimensions (mm)',
+    el('div', { class: 'grille' }, M.dims.map(([k, l]) => el('div', { class: 'large' }, num(l, p.d[k], v => set(k, v), { min: 0, max: 2000, step: 1, unit: ' mm', key: 'pk' + k }))),
+      num('Fond perdu', p.bleed, v => set('bleed', clamp(v, 0, 20), true), { min: 0, max: 20, unit: ' mm', key: 'pkb' }), num('Sécurité', p.safe, v => set('safe', clamp(v, 0, 30), true), { min: 0, max: 30, unit: ' mm', key: 'pks', title: 'Zone de sécurité : distance du bord où garder textes et logos' })),
+    el('p', { class: 'vide pk-info' }, info),
+    el('div', { class: 'rangee' }, el('button', { type: 'button', class: 'btn', onclick: ev => { const a = ev.currentTarget, d = el('div', { class: 'pop menu', role: 'menu' }, Object.entries(PACK_MODELS).map(([id, m]) => el('button', { type: 'button', role: 'menuitem', onclick: () => { closePops(); packCreate(id, p); } }, m.name))); closePops(); document.body.append(d); placePop(d, a.getBoundingClientRect()); d.querySelector('button').focus(); } }, 'Changer de modèle'),
+      !PK.open3d && el('button', { type: 'button', class: 'btn', onclick: () => { PK.open3d = true; packPanel(); } }, 'Voir en 3D')),
+    el('div', { class: 'pk-legende' }, [['cut', 'Coupe'], ['fold', 'Pli'], ['glue', 'Colle'], ['bleed', 'Fond perdu'], ['safe', 'Sécurité']].map(([k, l]) => el('span', {}, el('i', { style: `background:${PK_COL[k]}` }), l))));
+}
+const fr = v => round(v, 1).toString().replace('.', ',');
+// Le tracé d'un fond : tout le packaging, ou une face (il dépasse du fond perdu sauf sur les plis). Recalculé quand les cotes changent.
+function fondSubs(target, p, L, o) {
+  const fs = absFaces(L, o), bl = p.bleed * PMM;
+  if (target === 'all') { // tout le gabarit sauf les zones de colle (l'encre empêche la colle de prendre)
+    const all = LPE.offset.run(boolSubs(L.faces.map(f => ({ subs: [faceSubs(f, o)], rule: 'nonzero' })), 'union'), { d: bl, join: 'miter' }), glue = fs.filter(f => f.glue);
+    return glue.length ? boolSubs([{ subs: all, rule: 'nonzero' }, ...glue.map(f => ({ subs: [glueKnock(f, o, bl)], rule: 'nonzero' }))], 'subtract') : all; }
+  const f = fs.find(z => z.id === target); if (!f) return null;
+  const hinge = side => fs.some(z => (z.parent === f.id && z.side === side) || (f.parent === z.id && f.side === { above: 'below', below: 'above', left: 'right', right: 'left' }[side]));
+  if (f.ellipse || f.radius) return LPE.offset.run([faceSubs(f, o)], { d: bl, join: 'round' });
+  const x0 = f.X - (hinge('left') ? 0 : bl), x1 = f.X + f.Wd + (hinge('right') ? 0 : bl), y0 = f.Y - (hinge('above') ? 0 : bl), y1 = f.Y + f.Hd + (hinge('below') ? 0 : bl);
+  return [{ closed: true, pts: [P(x0, y0), P(x1, y0), P(x1, y1), P(x0, y1)] }];
+}
+const glueKnock = (f, o, bl) => { // la zone de colle et le fond perdu au-delà de son bord libre
+  const h = f.side === 'left' ? [-bl, -bl, bl, 2 * bl] : f.side === 'right' ? [0, -bl, bl, 2 * bl] : f.side === 'above' ? [-bl, -bl, 2 * bl, bl] : f.side === 'below' ? [-bl, 0, 2 * bl, bl] : [0, -bl, bl, 2 * bl]; // sans parent : le recouvrement d'une étiquette, bord libre à droite
+  const x = o.x + (f.x + h[0]) * PMM, y = o.y + (f.y + h[1]) * PMM, w = (f.w + h[2]) * PMM, hh = (f.h + h[3]) * PMM;
+  return { closed: true, pts: [P(x, y), P(x + w, y), P(x + w, y + hh), P(x, y + hh)] }; };
+function fondSec(p) {
+  const L = packLayout(p), faces = L.faces.filter(f => f.design);
+  const proxy = { type: 'solid', color: '#F2C14E', opacity: 1 }; let target = 'all';
+  const put = () => {
+    const subs = fondSubs(target, p, L, packOrigin()); if (!subs) return;
+    const n = mkPath(subs, [{ type: 'solid', color: proxy.color, opacity: 1, on: true }], [], target === 'all' ? 'Fond du packaging' : 'Fond : ' + L.faces.find(z => z.id === target).name); n.packFond = target;
+    const first = doc.nodes.findIndex(q => designNodes().includes(q)); doc.nodes.splice(first < 0 ? doc.nodes.findIndex(isGabarit) : first, 0, n); S.sel = new Set([n.id]); commit('Fond');
+  };
+  return pkSec('Fond',
+    el('div', { class: 'grille' }, el('div', { class: 'large' }, pick('Où', target, [['all', 'Tout le packaging'], ...faces.map(f => [f.id, f.name])], v => { target = v; })),
+      el('div', { class: 'large rangee', style: 'align-items:center;gap:8px' }, chip(proxy, 'Couleur du fond', a => openPicker(a, { list: () => [proxy], done: () => {} })), el('button', { type: 'button', class: 'btn', onclick: put }, 'Poser le fond'))),
+    el('p', { class: 'vide' }, 'Le fond dépasse du bord de coupe de la valeur du fond perdu, sauf sur les plis.'));
+}
+function codesSec() {
+  const sel = sels().find(n => n.code), ean = el('input', { class: 'pk-champ', inputmode: 'numeric', placeholder: '12 ou 13 chiffres', 'aria-label': 'Numéro EAN-13', value: sel?.code.type === 'ean13' ? sel.code.value : '' });
+  const qr = el('input', { class: 'pk-champ', placeholder: 'Lien ou texte', 'aria-label': 'Contenu du QR code', value: sel?.code.type === 'qr' ? sel.code.value : '' });
+  const msg = el('p', { class: 'vide pk-msg' });
+  ean.addEventListener('input', () => { const v = ean.value.trim(); if (!v) { msg.textContent = ''; return; } const r = eanValid(v); msg.textContent = r.ok ? (v.replace(/\s/g, '').length === 12 ? `Chiffre de contrôle : ${r.code[12]} (code complet ${r.code})` : 'Chiffre de contrôle correct.') : r.msg; msg.classList.toggle('erreur', !r.ok); });
+  return pkSec('Codes',
+    el('label', { class: 'pk-l' }, 'Code-barres EAN-13'), el('div', { class: 'rangee' }, ean, el('button', { type: 'button', class: 'btn', onclick: () => { const r = eanValid(ean.value); if (!r.ok) { toast(r.msg); return; } sel?.code.type === 'ean13' ? packRecode(sel, r.code) : packAddCode('ean', r.code); } }, sel?.code.type === 'ean13' ? 'Modifier' : 'Ajouter')),
+    msg,
+    el('label', { class: 'pk-l' }, 'QR code'), el('div', { class: 'rangee' }, qr, el('button', { type: 'button', class: 'btn', onclick: () => { const v = qr.value.trim(); if (!v) { toast('Écris un lien ou un texte pour le QR code.'); return; } sel?.code.type === 'qr' ? packRecode(sel, v) : packAddCode('qr', v); } }, sel?.code.type === 'qr' ? 'Modifier' : 'Ajouter')),
+    el('p', { class: 'vide' }, 'Vectoriels, avec leur marge blanche. Taille nominale du code-barres : 37,3 × 25,9 mm (au moins 80 %).'));
+}
+function checksSec() {
+  const p = doc.pack, list = PK.checks;
+  const run = () => { PK.checks = packChecks(); packPanel(); };
+  const go = c => { if (!c.node || !nodeOf(c.node.id)) return; S.sel = new Set([c.node.id]); const q = bounds(nodeOf(c.node.id)); if (q) fitBox({ x: q.x - q.w, y: q.y - q.h, w: q.w * 3, h: q.h * 3 }, 60); renderUI(); refresh(); };
+  return pkSec('Contrôles',
+    el('div', { class: 'rangee', style: 'align-items:center' }, el('button', { type: 'button', class: 'btn', onclick: run }, list ? 'Relancer les contrôles' : 'Lancer les contrôles'),
+      num('Texte min.', p.minPt, v => { const n = clone(p); n.minPt = clamp(v, 3, 20); doc.pack = n; commit('Seuil du texte'); }, { min: 3, max: 20, unit: ' pt', key: 'pkpt', title: 'Taille de texte en dessous de laquelle une alerte s’affiche' })),
+    list && (list.length ? el('ul', { class: 'pk-alertes' }, list.map(c => el('li', { class: c.level }, el('button', { type: 'button', onclick: () => go(c) }, el('b', {}, c.level === 'bloquant' ? 'Bloquant' : 'Alerte'), ' ', c.msg))))
+      : el('p', { class: 'pk-ok' }, 'Aucun problème trouvé.')));
+}
+function exportSec(p) {
+  let withDie = false;
+  const gate = then => { const l = packChecks(); PK.checks = l; packPanel(); const blk = l.filter(c => c.level === 'bloquant');
+    if (blk.length) { toast(`Export bloqué : ${blk[0].msg}`); return; }
+    if (l.length && !confirm(`${l.length} alerte${l.length > 1 ? 's' : ''} avant l’impression (voir Contrôles). Exporter quand même ?`)) return; then(); };
+  return pkSec('Exporter',
+    el('label', { class: 'case' }, el('input', { type: 'checkbox', onchange: e => { withDie = e.target.checked; } }), 'Avec le gabarit (lignes de coupe et de pli)'),
+    el('div', { class: 'pk-export' },
+      el('button', { type: 'button', class: 'btn plein', onclick: () => gate(() => packPrint(withDie ? 'tout' : 'design')) }, 'PDF d’impression 1:1'),
+      el('button', { type: 'button', class: 'btn', onclick: () => packDielineSvg() }, 'Gabarit seul (SVG)'),
+      el('button', { type: 'button', class: 'btn', onclick: () => packPrint('gabarit') }, 'Gabarit seul (PDF)'),
+      el('button', { type: 'button', class: 'btn', onclick: () => gate(() => packFlat('png')) }, 'PNG à plat (300 dpi)'),
+      el('button', { type: 'button', class: 'btn', onclick: () => gate(() => packFlat('tiff')) }, 'TIFF CMJN à plat (300 dpi)'),
+      el('button', { type: 'button', class: 'btn', onclick: () => pack3dPng() }, 'PNG de la vue 3D')),
+    el('p', { class: 'vide' }, 'Le PDF sort de l’impression du navigateur (choisis « Enregistrer en PDF », échelle 100 %) : il est vectoriel et en RVB. Pour un PDF CMJN avec tons directs, ouvre le PDF et le SVG du gabarit dans Affinity ou Illustrator. Le TIFF, lui, est déjà en CMJN.'));
+}
+
+// ---------- Exports ----------
+function packPrint(what) { // 'design' | 'tout' | 'gabarit'
+  exitEdit?.(); const b = packBoard(), g = doc.nodes.find(isGabarit), hidden = [];
+  const hide = n => { if (!n.hidden) { n.hidden = true; hidden.push(n); } };
+  if (what === 'design' && g) hide(g); if (what === 'gabarit') designNodes().forEach(hide);
+  if (g) g.children.filter(c => c.type === 'text').forEach(hide); // les noms de face ne s'impriment jamais
+  let svg; try { svg = svgOf(b); } finally { hidden.forEach(n => { n.hidden = false; }); }
+  const wmm = b.w / PMM, hmm = b.h / PMM, f = document.createElement('iframe'); f.setAttribute('sandbox', 'allow-same-origin allow-modals'); f.style.cssText = 'position:fixed;width:0;height:0;border:0';
+  f.srcdoc = `<style>@page{size:${wmm}mm ${hmm}mm;margin:0}body{margin:0}svg{display:block;width:${wmm}mm;height:${hmm}mm}*{print-color-adjust:exact}</style>${svg}`;
+  f.onload = () => { f.contentWindow.onafterprint = () => setTimeout(() => f.remove(), 500); f.contentWindow.focus(); f.contentWindow.print(); }; document.body.append(f);
+  toast('Dans la fenêtre d’impression : « Enregistrer en PDF », marges aucune, échelle 100 %.');
+}
+function packDielineSvg() {
+  const p = doc.pack, L = packLayout(p), m = p.bleed + 6, W = L.w + 2 * m, H = L.h + 2 * m, f = v => round(v, 3);
+  const pts = poly => poly.map(([x, y]) => `${f(x + m)},${f(y + m)}`).join(' ');
+  const cut = boolSubs(L.faces.map(z => ({ subs: [faceSubs(z, { x: m * PMM, y: m * PMM })], rule: 'nonzero' })), 'union');
+  const d = cut.map(s => 'M' + s.pts.map(q => `${f(q.x / PMM)},${f(q.y / PMM)}`).join('L') + 'Z').join('');
+  const folds = L.faces.map(z => hingeOf(z, L.faces)).filter(Boolean).map(h => `<line x1="${f(h.a[0] + m)}" y1="${f(h.a[1] + m)}" x2="${f(h.b[0] + m)}" y2="${f(h.b[1] + m)}"/>`).join('');
+  const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="${f(W)}mm" height="${f(H)}mm" viewBox="0 0 ${f(W)} ${f(H)}">
+<g id="Coupe" fill="none" stroke="${PK_COL.cut}" stroke-width=".25"><path d="${d}"/></g>
+<g id="Pli" fill="none" stroke="${PK_COL.fold}" stroke-width=".25" stroke-dasharray="3 1.5">${folds}</g>
+<g id="Colle" fill="${PK_COL.glue}" fill-opacity=".25" stroke="none">${L.faces.filter(z => z.glue).map(z => `<polygon points="${pts(polyOf(z))}"/>`).join('')}</g>
+</svg>`;
+  download(new Blob([svg], { type: 'image/svg+xml' }), slug(L.M.name) + '-gabarit.svg'); toast('Gabarit exporté : calques Coupe, Pli et Colle, en mm.');
+}
+function packFlat(fmt) {
+  const b = packBoard(), g = doc.nodes.find(isGabarit), k = 300 / 96, c = document.createElement('canvas'); c.width = Math.round(b.w * k); c.height = Math.round(b.h * k);
+  const keep = g?.hidden; if (g) g.hidden = true;
+  try { drawDoc(c.getContext('2d'), [k, 0, 0, k, -b.x * k, -b.y * k], { boards: [b], bg: true }); } finally { if (g) g.hidden = keep; }
+  const name = slug(packModel(doc.pack).name);
+  if (fmt === 'tiff') { download(tiffCmyk(c, 300), name + '-cmjn.tif'); toast('TIFF CMJN exporté à 300 dpi.'); }
+  else c.toBlob(bl => { download(bl, name + '.png'); toast('PNG exporté à 300 dpi.'); }, 'image/png');
+}
+function pack3dPng() { const c = document.createElement('canvas'); c.width = c.height = 2000; render3D(c, { transparent: true }); c.toBlob(bl => { download(bl, slug(packModel(doc.pack).name) + '-3d.png'); toast('Vue 3D exportée, fond transparent.'); }, 'image/png'); }
+
+// ---------- Branchement ----------
+{
+  const seg = document.querySelector('.bascule'), bP = el('button', { type: 'button', onclick: () => { if (document.body.classList.contains('mode-planche')) planche.setMode(false).then(() => packToggle(true)); else packToggle(true); } }, 'Packaging');
+  seg?.append(bP); bP.setAttribute('aria-pressed', 'false');
+  seg?.querySelectorAll('button').forEach((b, i) => { if (i < 2) b.addEventListener('click', () => { if (PK.on) packToggle(false); }, true); });
+  const rUI = renderUI; renderUI = function () { rUI.apply(this, arguments); if (PK.on) packPanel(); };
+  if (localStorage.getItem('tangente-mode') === 'packaging') { const wait = () => doc && hist?.nodes ? packToggle(true) : setTimeout(wait, 100); setTimeout(wait, 0); }
+  CMD.push(C('packaging', 'Packaging', () => packToggle(!PK.on)));
+}
