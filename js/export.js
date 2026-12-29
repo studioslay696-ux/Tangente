@@ -134,7 +134,7 @@ async function importFile(file, mode) {
   try {
     if (isDoc) {
       const j = JSON.parse(await file.text()); if (j.format !== 'tangente' || !validDoc(j.history?.nodes?.[j.history.cur]?.doc)) throw 0;
-      const bm = await Promise.all(Object.entries(j.bitmaps || {}).filter(([, u]) => /^data:(image\/png|application\/json);base64,/.test(u)).map(async ([id, u]) => [id, new Blob([Uint8Array.from(atob(u.split(',')[1]), c => c.charCodeAt(0))], { type: u.startsWith('data:application/json') ? 'application/json' : 'image/png' })]));
+      const bm = await Promise.all(Object.entries(j.bitmaps || {}).filter(([, u]) => /^data:image\/png;base64,/.test(u)).map(async ([id, u]) => [id, new Blob([Uint8Array.from(atob(u.split(',')[1]), c => c.charCodeAt(0))], { type: 'image/png' })]));
       if (mode === 'import') { await unpackFonts(j.fonts); await mergeTangente(j.history.nodes[j.history.cur].doc, bm, file.name.replace(/\.\w+$/, '')); return; }
       await unpackFonts(j.fonts); await backup(); await openData(j.history, bm); saveSoon(); fitAll(); toast(`${doc.name} ouvert`); return;
     }
@@ -143,7 +143,7 @@ async function importFile(file, mode) {
     if (ext === 'svg' || file.type === 'image/svg+xml') { importSvg(await file.text(), file.name.replace(/\.svg$/i, '')); return; }
     const c = await blobCanvas(file), b = doc.boards[0], k = Math.min(1, b.w / c.width, b.h / c.height), w = c.width * k, h = c.height * k;
     const n = addNode(mkPixel(addBitmap(c), w, h, mTrans(b.x + (b.w - w) / 2, b.y + (b.h - h) / 2), file.name.replace(/\.\w+$/, '') || 'Image')); S.sel = new Set([n.id]); setTool('select'); commit('Importer une image');
-  } catch { toast(isDoc ? `Impossible d’ouvrir ${file.name} : ce n’est pas un document Tangente valide.` : `Impossible d’importer ${file.name}. Formats acceptés : PSD, SVG, PNG, JPEG, WebP, animations Lottie (JSON), et les polices TTF, OTF, WOFF, WOFF2.`); }
+  } catch { toast(isDoc ? `Impossible d’ouvrir ${file.name} : ce n’est pas un document Tangente valide.` : `Impossible d’importer ${file.name}. Formats acceptés : PSD, SVG, PNG, JPEG, WebP, animations de pliage (JSON), et les polices TTF, OTF, WOFF, WOFF2.`); }
 }
 // Importer un document Tangente dans le document ouvert : ses dessins arrivent groupés sur le plan de travail actuel,
 // avec ses symboles, motifs, formes de pinceau, nuances et images. Tous les identifiants sont renouvelés,

@@ -922,3 +922,13 @@ function foldSec(p) {
       el('button', { type: 'button', class: 'btn', onclick: () => file.click() }, 'Importer une animation de pliage…'), file,
       el('button', { type: 'button', class: 'btn', onclick: () => foldExport(p) }, 'Exporter')));
 }
+{ // Fichier › Importer reconnaît aussi une animation de pliage (.json)
+  const imp0 = importFile;
+  importFile = async function (file, mode) {
+    if (/\.json$/i.test(file.name) || file.type === 'application/json') {
+      let j = null, t = ''; try { t = await file.text(); j = JSON.parse(t); } catch { /* pas du JSON : laissé à l'import habituel */ }
+      if (j?.format === 'tangente-pliage') { if (!curPack()) { toast('Crée d’abord un packaging (mode Packaging) pour lui appliquer cette animation de pliage.'); return; } foldImport(t, file.name); return; }
+    }
+    return imp0.apply(this, arguments);
+  };
+}
