@@ -97,7 +97,30 @@ function dropLayer(ctx, x, alpha, blend, filter) {
 
 // Aspect sur le bord seulement : l'opacité et la fusion agissent depuis le bord de l'objet jusqu'à n.aspEdge vers l'intérieur,
 // puis s'estompe vite ; le cœur de l'objet reste tel quel. Le bord se trouve en floutant le vide autour de l'objet, puis par un seuil.
-const edgeOn = n => n.aspEdge > 0 && !n.aspKeep && (n.opacity < 1 || (n.blend || 'normal') !== 'normal');
+const edgeOn = n => n.aspEdge > 0 && !n.aspKeep && (n.opacity < 1 || (n.blend || 'normal') !== 'normal' || !!n.aspEdgeStyle);
+// Styles du bord pour les motifs : vers l'extérieur, les traits s'affinent, raccourcissent ou s'espacent (au lieu de s'estomper)
+const hash1 = i => { const v = Math.sin(i * 127.1 + 311.7) * 43758.5453; return v - Math.floor(v); };
+function edgeStyle(bx, prog, n, Ts, mk) {
+  const w = bx.canvas.width, h = bx.canvas.height, mode = n.aspEdgeStyle, B = bx.getImageData(0, 0, w, h), d = B.data, P = prog.getImageData(0, 0, w, h).data;
+  // repère du motif : rangées et longueur des traits suivent ses tuiles ; sans motif, des rangées de 14 px
+  const p = [...(n.fills || []), ...(n.strokes || [])].find(q => q.type === 'pattern' && q.on !== false), def = p && patDef(p.ref);
+  let S = Ts, rh = 14, cw = 24;
+  if (def) { const c = cellOf(def); S = mul(Ts, patMat(p, n)); rh = /brick|hex/.test(def.layout) ? c.h / 2 : c.h; cw = c.w; }
+  const Mi = inv(S), unit = Math.sqrt(Math.abs(S[0] * S[3] - S[1] * S[2])) || 1; // pixels d'écran par unité du motif
+  let A = null;
+  if (mode === 'fin') { const bb = mk(w, h); bb.filter = `blur(${Math.max(.8, rh * unit / 7)}px)`; bb.drawImage(bx.canvas, 0, 0); A = bb.getImageData(0, 0, w, h).data; }
+  const L = Math.max(cw * 2, rh * 4), aa = 1 / (unit * L); // longueur d'un tiret au plus fort
+  for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) {
+    const i = (y * w + x) * 4; if (!d[i + 3]) continue; const t = P[i + 3] / 255; if (t <= 0) continue;
+    let k = 1;
+    if (mode === 'fin') { const th = .35 + .62 * t, v = A[i + 3] / 255; k = clamp((v - th + .06) / .12, 0, 1); }
+    else { const u = Mi[0] * (x + .5) + Mi[2] * (y + .5) + Mi[4], v = Mi[1] * (x + .5) + Mi[3] * (y + .5) + Mi[5], row = Math.floor(v / rh), hr = hash1(row);
+      if (mode === 'espace') k = hr * .95 + .03 >= t ? 1 : 0;
+      else { const fr = u / L + hr * 7.3, q = fr - Math.floor(fr), keep = 1 - .92 * t; k = clamp((keep - q) / aa + .5, 0, 1) * clamp(q / aa + .5, 0, 1); } }
+    d[i + 3] *= k;
+  }
+  bx.putImageData(B, 0, 0);
+}
 const edgeCache = new Map();
 const keyNum = (k, v) => typeof v === 'number' ? Math.round(v * 1e4) / 1e4 : v; // clés de cache : sans les miettes de calcul
 function drawEdgeAspect(ctx, n, k, ready) { // ready : l'objet déjà dessiné dans un calque (sable, etc.)
@@ -129,11 +152,16 @@ function drawEdgeAspect(ctx, n, k, ready) { // ready : l'objet déjà dessiné d
     const m = mk(sw, shh); m.filter = `blur(${sg / f}px)`; m.drawImage(out.canvas, 0, 0); m.filter = 'none';
     // seuil : le vide flouté vaut ~0,07 à la largeur choisie et ~0,15 aux 7 dixièmes ; on en fait un bord net, plein jusque-là puis fondu court
     const im = m.getImageData(0, 0, sw, shh), D = im.data, lo = .068 * 255, hi = .147 * 255;
+    let prog = null; // avancée vers le bord : 0 à la limite intérieure, 1 sur le bord (pour les styles de motif)
+    if (n.aspEdgeStyle) { const pd = new ImageData(sw, shh); for (let i = 3; i < D.length; i += 4) pd.data[i] = clamp((D[i] - lo) / (127.5 - lo), 0, 1) * 255;
+      const pc = mk(sw, shh); pc.putImageData(pd, 0, 0); prog = mk(w, h); prog.imageSmoothingEnabled = true; prog.drawImage(pc.canvas, 0, 0, w / f, h / f, 0, 0, w, h); }
     for (let i = 3; i < D.length; i += 4) { const v = (D[i] - lo) / (hi - lo); D[i] = v <= 0 ? 0 : v >= 1 ? 255 : v * v * (3 - 2 * v) * 255; D[i - 3] = D[i - 2] = D[i - 1] = 0; }
     m.putImageData(im, 0, 0);
     const edge = mk(w, h); edge.imageSmoothingEnabled = true; edge.drawImage(m.canvas, 0, 0, w / f, h / f, 0, 0, w, h);
-    const core = mk(w, h); core.drawImage(body.canvas, -x0, -y0); core.globalCompositeOperation = 'destination-out'; core.drawImage(edge.canvas, 0, 0); // le cœur
-    edge.globalCompositeOperation = 'source-in'; edge.drawImage(body.canvas, -x0, -y0); // la part du bord, aux couleurs de l'objet
+    let src = body.canvas, sx = -x0, sy = -y0;
+    if (prog) { const b2 = mk(w, h); b2.drawImage(body.canvas, -x0, -y0); edgeStyle(b2, prog, n, [T.a, T.b, T.c, T.d, T.e - x0, T.f - y0], mk); src = b2.canvas; sx = sy = 0; }
+    const core = mk(w, h); core.drawImage(src, sx, sy); core.globalCompositeOperation = 'destination-out'; core.drawImage(edge.canvas, 0, 0); // le cœur
+    edge.globalCompositeOperation = 'source-in'; edge.drawImage(src, sx, sy); // la part du bord, aux couleurs de l'objet
     pool.push(body.canvas); hit = { key, core: core.canvas, edge: edge.canvas, rx: x0 - ox, ry: y0 - oy }; edgeCache.set(ck, hit);
     if (edgeCache.size > 30) edgeCache.delete(edgeCache.keys().next().value);
   } else if (ready) pool.push(ready.canvas);
