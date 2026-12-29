@@ -300,7 +300,7 @@ const ask = (label, val, fn) => { const d = $('#demande'); d.querySelector('labe
 const C = (id, label, run, key = '') => ({ id, label, run, key });
 const CMD = [
   C('new', 'Nouveau document', () => $('#nouveau').showModal()),
-  C('open', 'Ouvrir un document…', () => $('#fichier').click(), 'ctrl+o'), C('import', 'Importer (Tangente, images, SVG, PSD, polices)…', () => $('#importer').click(), 'ctrl+shift+i'),
+  C('open', 'Ouvrir un document…', () => $('#fichier').click(), 'ctrl+o'), C('import', 'Importer (Tangente, images, SVG, PSD, Lottie, polices)…', () => $('#importer').click(), 'ctrl+shift+i'),
   C('prev', 'Rouvrir le document précédent', () => reopenPrevious()),
   C('save', 'Enregistrer le fichier', () => saveFile(), 'ctrl+s'), C('compact', 'Alléger le stockage…', () => compactStorage()),
   C('export', 'Exporter…', () => openExport(), 'ctrl+shift+e'),
