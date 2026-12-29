@@ -123,6 +123,9 @@ function drawEdgeAspect(ctx, n, k, ready) { // ready : l'objet déjà dessiné d
     // le flou se calcule en plus petit quand il est large (même résultat, bien plus rapide)
     const f = Math.max(1, Math.min(8, Math.floor(sg / 3))), sw = Math.max(1, Math.ceil(w / f)), shh = Math.max(1, Math.ceil(h / f));
     const out = mk(sw, shh); out.fillStyle = '#000'; out.fillRect(0, 0, sw, shh); out.globalCompositeOperation = 'destination-out'; out.drawImage(body.canvas, x0, y0, w, h, 0, 0, w / f, h / f);
+    // la silhouette pleine de l'objet aussi : les trous d'un motif (rayures, pois…) ne sont pas des bords
+    const g = geom(n); if (g.length) { out.setTransform(T.a / f, T.b / f, T.c / f, T.d / f, (T.e - x0) / f, (T.f - y0) / f); out.fillStyle = '#000'; out.fill(toPath2D(g), n.rule || 'nonzero');
+      const sw0 = Math.max(0, ...leaves([n]).flatMap(z => (z.strokes || []).filter(isOn).map(st => st.width || 0))); if (sw0) { out.lineWidth = sw0; out.lineJoin = 'round'; out.stroke(toPath2D(g)); } out.setTransform(1, 0, 0, 1, 0, 0); }
     const m = mk(sw, shh); m.filter = `blur(${sg / f}px)`; m.drawImage(out.canvas, 0, 0); m.filter = 'none';
     // seuil : le vide flouté vaut ~0,07 à la largeur choisie et ~0,15 aux 7 dixièmes ; on en fait un bord net, plein jusque-là puis fondu court
     const im = m.getImageData(0, 0, sw, shh), D = im.data, lo = .068 * 255, hi = .147 * 255;
