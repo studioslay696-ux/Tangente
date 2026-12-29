@@ -65,9 +65,9 @@ const PACK_MODELS = {
   'wrap-bottle': { name: 'Étiquette de bouteille', fam: 'Étiquettes', dims: [['D', 'Diamètre du contenant', 66], ['H', 'Hauteur de l’étiquette', 80], ['O', 'Recouvrement', 8]], view: 'bottle', faces: wrapLabel, wrap: true },
   'wrap-jar': { name: 'Étiquette de pot', fam: 'Étiquettes', dims: [['D', 'Diamètre du contenant', 85], ['H', 'Hauteur de l’étiquette', 55], ['O', 'Recouvrement', 8]], view: 'jar', faces: wrapLabel, wrap: true },
   'wrap-can': { name: 'Étiquette de canette', fam: 'Étiquettes', dims: [['D', 'Diamètre du contenant', 66], ['H', 'Hauteur de l’étiquette', 100], ['O', 'Recouvrement', 6]], view: 'can', faces: wrapLabel, wrap: true },
-  'tuck': { name: 'Étui à rabats rentrants', fam: 'Boîtes', dims: [['L', 'Longueur (face)', 60], ['W', 'Profondeur (côté)', 40], ['H', 'Hauteur', 120]], view: 'fold', faces: tuckBox,
+  'tuck': { name: 'Étui à rabats rentrants', fam: 'Boîtes', dims: [['L', 'Longueur (face)', 60], ['W', 'Profondeur (côté)', 40], ['H', 'Hauteur', 120]], view: 'fold', faces: tuckBox, seq: { right: 0, back: 0, left: 0, glue: 0, dustBL: 1, dustBR: 1, bottom: 1.8, tuckB: 2.5, dustTL: 3.3, dustTR: 3.3, top: 4.1, tuckT: 4.8 },
     check: d => dimsOk(d, [[d => d.W >= 12, 'La profondeur doit faire au moins 12 mm pour que les rabats tiennent.'], [d => d.W <= d.L * 2.5, 'La profondeur est trop grande par rapport à la longueur : le rabat ne fermerait pas.']]) },
-  'mailer': { name: 'Boîte postale', fam: 'Boîtes', dims: [['L', 'Largeur', 220], ['W', 'Profondeur', 160], ['H', 'Hauteur', 60]], view: 'fold', faces: mailerBox, up: true,
+  'mailer': { name: 'Boîte postale', fam: 'Boîtes', dims: [['L', 'Largeur', 220], ['W', 'Profondeur', 160], ['H', 'Hauteur', 60]], view: 'fold', faces: mailerBox, up: true, seq: { earBL: 0, earBR: 0, earFL: 0, earFR: 0, back: .9, front: .9, frontIn: 1.7, sideL: 2.3, sideR: 2.3, sideLi: 3, sideRi: 3, lidSL: 3.8, lidSR: 3.8, lid: 4.5, lidF: 5.3, lidT: 5.9 },
     check: d => dimsOk(d, [[d => d.H * 2 < d.W, 'La hauteur doit être moins de la moitié de la profondeur (les côtés intérieurs se replient dans la boîte).'], [d => d.H >= 15, 'La hauteur doit faire au moins 15 mm.']]) },
 };
 const packModel = p => p?.model === 'custom' ? customModel(p.custom) : PACK_MODELS[p?.model];
@@ -288,14 +288,21 @@ const rX = a => { const c = Math.cos(a), s = Math.sin(a); return [1, 0, 0, 0, 0,
 const rY = a => { const c = Math.cos(a), s = Math.sin(a); return [c, 0, s, 0, 0, 1, 0, 0, -s, 0, c, 0]; };
 const tr = (x, y, z = 0) => [1, 0, 0, x, 0, 1, 0, y, 0, 0, 1, z];
 // Les primitives : { tex: poly (mm du gabarit) + repère 3D o/ux/uy } ou { pts: points 3D, color }
+// Pliage en étapes : chaque pan a son moment (le corps, puis les rabats du fond, puis ceux du haut…), avec un départ et une arrivée en douceur
+const easeIO = u => u < .5 ? 4 * u * u * u : 1 - (-2 * u + 2) ** 3 / 2;
+function foldStages(L) {
+  const faces = L.faces, depth = f => { let d = 0; for (let q = f; q?.parent; q = faces.find(z => z.id === q.parent)) d++; return d; };
+  const at = new Map(faces.filter(f => f.parent).map(f => [f.id, L.M.seq?.[f.id] ?? depth(f) - 1])), end = Math.max(0, ...at.values()) + 1;
+  return f => t => { const s = at.get(f.id); return s == null ? 1 : easeIO(clamp(t * end - s, 0, 1)); };
+}
 function packPrims(L, fold) {
   const M = L.M, out = [];
   if (M.view === 'fold' || M.view === 'flat') {
-    const W = new Map(), faces = L.faces;
+    const W = new Map(), faces = L.faces, stage = foldStages(L);
     const world = f => {
       if (W.has(f.id)) return W.get(f.id);
       const p = faces.find(q => q.id === f.parent); let m = M3I;
-      if (p) { const h = hingeOf(f, faces), a = f.angle * fold * Math.PI / 180, sgn = f.side === 'above' || f.side === 'right' ? 1 : -1;
+      if (p) { const h = hingeOf(f, faces), a = f.angle * stage(f)(fold) * Math.PI / 180, sgn = f.side === 'above' || f.side === 'right' ? 1 : -1;
         const R = h.axis === 'x' ? m3(tr(0, h.at), m3(rX(sgn * a), tr(0, -h.at))) : m3(tr(h.at, 0), m3(rY(sgn * a), tr(-h.at, 0))); m = m3(world(p), R); }
       W.set(f.id, m); return m;
     };
@@ -349,7 +356,7 @@ function render3D(cv, { transparent = false } = {}) {
   // centre et taille
   const pts = []; prims.forEach(q => { if (q.pts) pts.push(...q.pts); else q.poly.forEach(([u, v]) => pts.push(V3.add(q.o, V3.add(V3.k(q.ux, u), V3.k(q.uy, v))))); });
   const lo = [0, 1, 2].map(i => Math.min(...pts.map(p => p[i]))), hi = [0, 1, 2].map(i => Math.max(...pts.map(p => p[i]))), c = V3.k(V3.add(lo, hi), .5);
-  const pre = L.M.up && fold > .5 ? m3(rY(Math.PI), rX(-Math.PI / 2)) : M3I; // la boîte postale : le fond en bas, l'avant vers nous
+  const kp = L.M.up ? easeIO(clamp(fold * 7, 0, 1)) : 0, pre = kp ? m3(rY(Math.PI * kp), rX(-Math.PI / 2 * kp)) : M3I; // la boîte postale se redresse peu à peu : le fond en bas, l'avant vers nous
   const view = m3(rX(PK.pitch * Math.PI / 180), m3(rY(PK.yaw * Math.PI / 180), m3(pre, tr(-c[0], -c[1], -c[2]))));
   const rad = Math.max(...pts.map(p => Math.hypot(...V3.sub(p, c)))) || 1, sc = Math.min(Wc, Hc) * .42 / rad * PK.zoom;
   const scr = p => { const q = m3p(view, p); return [Wc / 2 + q[0] * sc, Hc / 2 + q[1] * sc, q[2]]; };
@@ -364,7 +371,7 @@ function render3D(cv, { transparent = false } = {}) {
     return { q, a: [sx[0] - s0[0], sx[1] - s0[1], sy[0] - s0[0], sy[1] - s0[1], s0[0], s0[1]], z: cz, n, outer: q.face ? q.face.design && !q.face.inner : true };
   });
   // étiquette enroulée : ce qui est de dos d'abord, puis le verre de face, puis l'étiquette de face (elle est posée sur le verre)
-  const rank = it => L.M.wrap ? (it.n[2] < 0 ? 0 : it.s ? 1 : 2) : fold > .9 ? (it.outer ? 1 : 0) : 0; // boîte fermée : les rabats intérieurs d'abord
+  const rank = it => L.M.wrap ? (it.n[2] < 0 ? 0 : it.s ? 1 : 2) : fold > .999 ? (it.outer ? 1 : 0) : 0; // boîte fermée : les rabats intérieurs d'abord
   list.sort((a, b) => rank(a) - rank(b) || a.z - b.z);
   // ombre au sol
   if (!transparent) { const ys = pts.map(p => scr(p)[1]), xs = pts.map(p => scr(p)[0]), y = Math.max(...ys), w = (Math.max(...xs) - Math.min(...xs)) / 2;
@@ -398,6 +405,18 @@ function packToggle(on) {
   try { localStorage.setItem('tangente-mode', on ? 'packaging' : ''); } catch { /* stockage indisponible */ }
   if (on) { packPanel(); if (curPack()) fitBox(packRect(), 60); }
   dispatchEvent(new Event('resize')); refresh(); packTick();
+}
+function pkRender() { if (!pkCanvas) return; const r = pkCanvas.getBoundingClientRect(), d = devicePixelRatio || 1, w = Math.round(r.width * d), h = Math.round(r.height * d); if (!w || !h) return;
+  if (pkCanvas.width !== w || pkCanvas.height !== h) { pkCanvas.width = w; pkCanvas.height = h; } pkCanvas.dataset.k = ''; render3D(pkCanvas); }
+// Fermer / ouvrir la boîte en animation (≈ 3 s), le curseur suit
+function packPlay(to) {
+  cancelAnimationFrame(PK.anim?.raf); const from = PK.fold, dur = 3200 * Math.abs(to - from); if (dur < 30) { PK.fold = to; pkRender(); return; }
+  const t0 = performance.now(), a = PK.anim = { to };
+  const step = now => { if (PK.anim !== a) return; const u = clamp((now - t0) / dur, 0, 1); PK.fold = from + (to - from) * u;
+    const i = pkView?.querySelector('input[aria-label="Plier la boîte"]'); if (i) i.value = Math.round(PK.fold * 100);
+    try { pkRender(); } catch (e) { console.warn(e); }
+    if (u < 1) a.raf = requestAnimationFrame(step); else { PK.anim = null; packPanel(); } };
+  a.raf = requestAnimationFrame(step); packPanel();
 }
 function packTick() { // l'aperçu suit le document
   cancelAnimationFrame(pkRaf); if (!PK.on) return;
@@ -435,7 +454,7 @@ function packPanel() {
     pkView.replaceChildren(el('div', { class: 'pk-vue-tete' }, el('strong', {}, 'Aperçu 3D'), vb('Face', 0, 0), vb('Dos', 180, 0), vb('Côté', -90, 0), vb('Dessus', 0, -88), vb('3/4', -32, -20),
       el('span', { class: 'esp' }), el('button', { type: 'button', class: 'btn petit', onclick: () => { PK.big = !PK.big; packPanel(); } }, PK.big ? 'Réduire' : 'Agrandir'), ib('close', 'Fermer l’aperçu', () => { PK.open3d = false; packPanel(); })),
       pkCanvas,
-      el('div', { class: 'pk-vue-pied' }, M.view === 'fold' && el('label', { class: 'curseur' }, el('span', {}, 'Plier'), (() => { const i = el('input', { type: 'range', min: 0, max: 100, value: Math.round(PK.fold * 100), 'aria-label': 'Plier la boîte' }); i.addEventListener('input', () => { PK.fold = i.value / 100; }); return i; })()),
+      el('div', { class: 'pk-vue-pied' }, M.view === 'fold' && el('label', { class: 'curseur' }, el('span', {}, 'Plier'), (() => { const i = el('input', { type: 'range', min: 0, max: 100, value: Math.round(PK.fold * 100), 'aria-label': 'Plier la boîte' }); i.addEventListener('input', () => { if (PK.anim) { cancelAnimationFrame(PK.anim.raf); PK.anim = null; } PK.fold = i.value / 100; }); return i; })(), el('button', { type: 'button', class: 'btn petit pk-jouer', onclick: () => packPlay(PK.anim ? PK.anim.to ?? 1 : PK.fold > .5 ? 0 : 1) }, PK.anim ? '…' : PK.fold > .5 ? 'Ouvrir' : 'Fermer')),
         pick('Rendu', PK.finish, [['mat', 'Mat'], ['brillant', 'Brillant'], ['kraft', 'Kraft'], ['blanc', 'Carton blanc']], v => { PK.finish = v; })));
   }
 }
