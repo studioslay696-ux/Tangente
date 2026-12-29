@@ -72,7 +72,7 @@ function drawGrain(ctx, n, k, f) {
   x.save(); x.imageSmoothingEnabled = false; x.globalCompositeOperation = 'destination-out'; x.drawImage(g.z, g.b.x, g.b.y, g.b.w, g.b.h);
   x.globalCompositeOperation = 'source-over'; x.drawImage(g.c, g.b.x, g.b.y, g.b.w, g.b.h); x.restore();
   if (n.mask && n.mask.on !== false) maskOut(x, n.mask, k);
-  dropLayer(ctx, x, n.opacity, n.blend, fxCss(n.fx, k));
+  if (edgeOn(n)) drawEdgeAspect(ctx, n, k, x); else dropLayer(ctx, x, n.opacity, n.blend, fxCss(n.fx, k)); // « Bord seulement » marche aussi avec le sable
 }
 
 // ---------- Pinceau d'effet ----------

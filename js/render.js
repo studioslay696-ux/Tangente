@@ -96,14 +96,23 @@ function dropLayer(ctx, x, alpha, blend, filter) {
 }
 
 // Aspect sur le bord seulement : l'opacité et la fusion agissent depuis le bord de l'objet jusqu'à n.aspEdge vers l'intérieur,
-// en s'estompant ; le cœur de l'objet reste tel quel. Le bord se trouve en floutant le vide autour de l'objet.
-function drawEdgeAspect(ctx, n, k) {
-  const body = tempLayer(ctx); drawBody(body, n, k); if (n.mask && n.mask.on !== false) maskOut(body, n.mask, k);
+// puis s'estompe vite ; le cœur de l'objet reste tel quel. Le bord se trouve en floutant le vide autour de l'objet, puis par un seuil.
+const edgeOn = n => n.aspEdge > 0 && !n.aspKeep && (n.opacity < 1 || (n.blend || 'normal') !== 'normal');
+function drawEdgeAspect(ctx, n, k, ready) { // ready : l'objet déjà dessiné dans un calque (sable, etc.)
+  const body = ready || tempLayer(ctx); if (!ready) { drawBody(body, n, k); if (n.mask && n.mask.on !== false) maskOut(body, n.mask, k); }
   const W = body.canvas.width, H = body.canvas.height, sc = Math.hypot(...ctx.getTransform().toFloat64Array().slice(0, 2)) || k;
   const out = tempLayer(ctx); out.setTransform(1, 0, 0, 1, 0, 0); out.fillStyle = '#000'; out.fillRect(0, 0, W, H); out.globalCompositeOperation = 'destination-out'; out.drawImage(body.canvas, 0, 0);
-  const edge = tempLayer(ctx); edge.setTransform(1, 0, 0, 1, 0, 0); edge.filter = `blur(${Math.max(.5, n.aspEdge * sc / 1.8)}px)`;
-  for (let i = 0; i < 3; i++) edge.drawImage(out.canvas, 0, 0); // renforcé : plein sur le bord, presque rien à la largeur choisie
-  edge.filter = 'none';
+  const sg = Math.max(.5, n.aspEdge * sc / 1.5), edge = tempLayer(ctx); edge.setTransform(1, 0, 0, 1, 0, 0); edge.filter = `blur(${sg}px)`;
+  edge.drawImage(out.canvas, 0, 0); edge.filter = 'none';
+  // seuil : le vide flouté vaut ~0,07 à la largeur choisie et ~0,15 aux 7 dixièmes ; on en fait un bord net, plein jusque-là puis fondu court
+  const T = ctx.getTransform(), q = bounds(n), pad = Math.ceil(sg * 3) + 2;
+  let x0 = 0, y0 = 0, x1 = W, y1 = H;
+  if (q) { const cs = [[q.x, q.y], [q.x + q.w, q.y], [q.x, q.y + q.h], [q.x + q.w, q.y + q.h]].map(([x, y]) => [T.a * x + T.c * y + T.e, T.b * x + T.d * y + T.f]);
+    x0 = clamp(Math.floor(Math.min(...cs.map(p => p[0]))) - pad, 0, W); x1 = clamp(Math.ceil(Math.max(...cs.map(p => p[0]))) + pad, 0, W);
+    y0 = clamp(Math.floor(Math.min(...cs.map(p => p[1]))) - pad, 0, H); y1 = clamp(Math.ceil(Math.max(...cs.map(p => p[1]))) + pad, 0, H); }
+  if (x1 > x0 && y1 > y0) { const im = edge.getImageData(x0, y0, x1 - x0, y1 - y0), D = im.data, lo = .068 * 255, hi = .147 * 255;
+    for (let i = 3; i < D.length; i += 4) { const v = (D[i] - lo) / (hi - lo); D[i] = v <= 0 ? 0 : v >= 1 ? 255 : v * v * (3 - 2 * v) * 255; D[i - 3] = D[i - 2] = D[i - 1] = 0; }
+    edge.putImageData(im, x0, y0); }
   out.globalCompositeOperation = 'copy'; out.drawImage(body.canvas, 0, 0); out.globalCompositeOperation = 'destination-out'; out.drawImage(edge.canvas, 0, 0); // le cœur
   edge.globalCompositeOperation = 'source-in'; edge.drawImage(body.canvas, 0, 0); // la part du bord, aux couleurs de l'objet
   // le cœur tel quel, puis le bord avec l'opacité, la fusion et les effets
@@ -132,7 +141,7 @@ function drawNode(ctx, n, k) {
     return;
   }
   const gr = typeof grainOn === 'function' && grainOn(n); if (gr) { drawGrain(ctx, n, k, gr); return; } // Fumée / sable : l'objet passe en grains
-  if (n.aspEdge > 0 && !n.aspKeep && (n.opacity < 1 || (n.blend || 'normal') !== 'normal')) { drawEdgeAspect(ctx, n, k); return; }
+  if (edgeOn(n)) { drawEdgeAspect(ctx, n, k); return; }
   const fx = fxCss(n.fx, k), paints = n.fills ? n.fills.filter(isOn).length + n.strokes.filter(isOn).length : n.type === 'pixel' ? 1 : 9;
   if (masked || ((n.opacity < 1 || n.blend !== 'normal' || fx) && (paints > 1 || fx))) {
     const x = tempLayer(ctx); drawBody(x, n, k); if (masked) maskOut(x, n.mask, k); dropLayer(ctx, x, n.opacity, n.blend, fx); return;
