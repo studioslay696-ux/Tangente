@@ -436,3 +436,5 @@ body:not(.mode-pack) #pack, body:not(.mode-pack) .pk-vue { display: none; }
 .btn.petit { padding: 3px 7px; font-size: 11.5px; }
 #scene .pk-vue canvas.pk-3d { position: static; flex: 1; min-height: 0; width: 100%; height: auto; cursor: grab; touch-action: none; }
 #scene .pk-vue canvas.pk-3d:active { cursor: grabbing; }
+.pk-carte path { stroke: #E4002B; stroke-width: 1; vector-effect: non-scaling-stroke; fill: #fff; } .pk-carte path.colle { fill: #CDEBD9; stroke: none; } .pk-carte path.pli { fill: none; stroke: #00A0E3; stroke-dasharray: 3 2; }
+.pk-carte-perso { position: relative; display: flex; } .pk-carte-perso .pk-carte { flex: 1; } .pk-carte-perso > .ico { position: absolute; top: 2px; right: 2px; }

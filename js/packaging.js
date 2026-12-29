@@ -70,17 +70,24 @@ const PACK_MODELS = {
   'mailer': { name: 'Boîte postale', fam: 'Boîtes', dims: [['L', 'Largeur', 220], ['W', 'Profondeur', 160], ['H', 'Hauteur', 60]], view: 'fold', faces: mailerBox, up: true,
     check: d => dimsOk(d, [[d => d.H * 2 < d.W, 'La hauteur doit être moins de la moitié de la profondeur (les côtés intérieurs se replient dans la boîte).'], [d => d.H >= 15, 'La hauteur doit faire au moins 15 mm.']]) },
 };
-const packModel = p => PACK_MODELS[p?.model];
+const packModel = p => p?.model === 'custom' ? customModel(p.custom) : PACK_MODELS[p?.model];
+// Un modèle perso (dessiné dans l'app ou importé) : { name, w, h (mm), cut, fold, glue : sous-tracés en mm }
+const customModel = c => c && { name: c.name, fam: 'Mes modèles', dims: [], view: 'flat', custom: c, faces: () => [
+  { id: 'all', name: c.name, x: 0, y: 0, w: c.w, h: c.h, subs: c.cut, poly: flatPoly(c.cut), design: true },
+  ...c.glue.map((g, i) => { const b = subsBounds(g); return { id: 'glue' + i, name: 'Zone de colle', x: b.x, y: b.y, w: b.w, h: b.h, subs: g, poly: flatPoly(g), glue: true }; })] };
+const flatPoly = subs => { const s = flattenSubs(subs, .8).filter(q => q.closed && q.pts.length > 2).sort((a, b) => polyArea(b.pts) - polyArea(a.pts))[0]; return s ? s.pts.map(p => [p.x, p.y]) : [[0, 0]]; };
+const polyArea = pts => Math.abs(pts.reduce((a, p, i) => { const q = pts[(i + 1) % pts.length]; return a + p.x * q.y - q.x * p.y; }, 0) / 2);
 function packLayout(p) {
   const M = packModel(p); if (!M) return null;
   const faces = M.faces(p.d);
   let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity;
   for (const f of faces) for (const [x, y] of polyOf(f)) { x0 = Math.min(x0, x); y0 = Math.min(y0, y); x1 = Math.max(x1, x); y1 = Math.max(y1, y); }
+  if (M.custom) { x0 = 0; y0 = 0; x1 = M.custom.w; y1 = M.custom.h; } // déjà calé sur 0, 0
   faces.forEach(f => { f.x -= x0; f.y -= y0; if (f.poly) f.poly = f.poly.map(([x, y]) => [x - x0, y - y0]); });
   return { faces, w: x1 - x0, h: y1 - y0, M };
 }
 function packError(model, d) {
-  const M = PACK_MODELS[model];
+  const M = PACK_MODELS[model]; if (!M) return null;
   for (const [k, l] of M.dims) { const v = d[k], min = k === 'R' || k === 'O' ? 0 : 5; if (!(v >= min) || v > 2000) return `${l} : entre ${min} et 2000 mm.`; }
   return M.check?.(d) || null;
 }
@@ -100,6 +107,7 @@ function roundRectSubs(f, o) {
   const r = Math.min(f.radius || 0, f.w / 2, f.h / 2) * PMM, x = o.x + f.x * PMM, y = o.y + f.y * PMM, w = f.w * PMM, h = f.h * PMM;
   const s = { closed: true, pts: [P(x, y), P(x + w, y), P(x + w, y + h), P(x, y + h)] }; if (r > 0) s.pts.forEach(q => { q.r = r; }); return roundCorners(s);
 }
+const faceAll = (f, o) => f.subs ? mapSubs(f.subs, [PMM, 0, 0, PMM, o.x, o.y]) : [faceSubs(f, o)]; // un modèle perso garde ses vraies courbes (et ses trous)
 function faceSubs(f, o) {
   if (f.ellipse) { const cx = o.x + (f.x + f.w / 2) * PMM, cy = o.y + (f.y + f.h / 2) * PMM, rx = f.w / 2 * PMM, ry = f.h / 2 * PMM, k = .5523;
     return { closed: true, pts: [P(cx, cy - ry, 's', -rx * k, 0, rx * k, 0), P(cx + rx, cy, 's', 0, -ry * k, 0, ry * k), P(cx, cy + ry, 's', rx * k, 0, -rx * k, 0), P(cx - rx, cy, 's', 0, ry * k, 0, -ry * k)] }; }
@@ -109,14 +117,16 @@ function faceSubs(f, o) {
 function buildGabarit(p, L, o) {
   const st = (c, w, dash = []) => [{ ...clone(S.stroke), color: c, width: w * PMM, dash: dash.map(v => v * PMM), cap: 'butt' }];
   const kids = [], faces = L.faces;
-  const cut = boolSubs(faces.map(f => ({ subs: [faceSubs(f, o)], rule: 'nonzero' })), 'union');
+  const cut = boolSubs(faces.map(f => ({ subs: faceAll(f, o), rule: 'nonzero' })), 'union');
   if (p.bleed > 0) { const b = LPE.offset.run(cut, { d: p.bleed * PMM, join: 'miter' }); kids.push(mkPath(b, [], st(PK_COL.bleed, .2, [1, 1]), 'Fond perdu')); }
-  faces.filter(f => f.glue).forEach(f => kids.push(mkPath([faceSubs(f, o)], [{ type: 'solid', color: PK_COL.glue, opacity: .22, on: true }], [], 'Zone de colle')));
-  faces.filter(f => f.design && p.safe > 0).forEach(f => {
+  faces.filter(f => f.glue).forEach(f => kids.push(mkPath(faceAll(f, o), [{ type: 'solid', color: PK_COL.glue, opacity: .22, on: true }], [], 'Zone de colle')));
+  faces.filter(f => f.design && f.subs && p.safe > 0).forEach(f => { const g = LPE.offset.run(faceAll(f, o), { d: -p.safe * PMM, join: 'miter' }); if (g.length) kids.push(mkPath(g, [], st(PK_COL.safe, .2, [.6, .8]), 'Zone de sécurité')); });
+  faces.filter(f => f.design && !f.subs && p.safe > 0).forEach(f => {
     const s = p.safe, g = { ...f, x: f.x + s, y: f.y + s, w: f.w - 2 * s, h: f.h - 2 * s, radius: Math.max(0, (f.radius || 0) - s), poly: null };
-    if (g.w > 0 && g.h > 0) kids.push(mkPath([faceSubs(g, o)], [], st(PK_COL.safe, .2, [.6, .8]), 'Zone de sécurité'));
+    if (g.w > 0 && g.h > 0) kids.push(mkPath(faceAll(g, o), [], st(PK_COL.safe, .2, [.6, .8]), 'Zone de sécurité'));
   });
   const folds = faces.map(f => hingeOf(f, faces)).filter(Boolean).map(h => ({ closed: false, pts: [P(o.x + h.a[0] * PMM, o.y + h.a[1] * PMM), P(o.x + h.b[0] * PMM, o.y + h.b[1] * PMM)] }));
+  if (L.M.custom) folds.push(...mapSubs(L.M.custom.fold, [PMM, 0, 0, PMM, o.x, o.y]));
   if (L.M.wrap && faces[1]) folds.push({ closed: false, pts: [P(o.x + faces[1].x * PMM, o.y), P(o.x + faces[1].x * PMM, o.y + faces[1].h * PMM)] });
   if (folds.length) kids.push(mkPath(folds, [], st(L.M.wrap ? PK_COL.glue : PK_COL.fold, .3, L.M.wrap ? [.8, .8] : [3, 1.5]), L.M.wrap ? 'Début du recouvrement' : 'Pli'));
   kids.push(mkPath(cut, [], st(PK_COL.cut, .3), 'Coupe'));
@@ -183,7 +193,10 @@ function packChecks() {
   const p = doc.pack, L = packLayout(p), o = packOrigin(), fs = absFaces(L, o), out = [], seen = new Set();
   const add = (level, msg, node) => { const k = msg + (node?.id || ''); if (!seen.has(k)) { seen.add(k); out.push({ level, msg, node }); } };
   const mm = v => round(v / PMM, 1).toString().replace('.', ',');
-  const inside = (q, f, s) => { const x0 = f.X + s, y0 = f.Y + s, x1 = f.X + f.Wd - s, y1 = f.Y + f.Hd - s; return q.x >= x0 - .01 && q.y >= y0 - .01 && q.x + q.w <= x1 + .01 && q.y + q.h <= y1 + .01; };
+  const safePath = new Map(), tc = document.createElement('canvas').getContext('2d');
+  const insideCustom = (q, f, s) => { if (!safePath.has(f.id)) safePath.set(f.id, toPath2D(LPE.offset.run(faceAll(f, o), { d: -s, join: 'miter' })));
+    const P2 = safePath.get(f.id); return [[0, 0], [1, 0], [0, 1], [1, 1], [.5, 0], [.5, 1], [0, .5], [1, .5]].every(([u, v]) => tc.isPointInPath(P2, q.x + u * q.w, q.y + v * q.h, 'evenodd')); };
+  const inside = (q, f, s) => { if (f.subs) return insideCustom(q, f, s); const x0 = f.X + s, y0 = f.Y + s, x1 = f.X + f.Wd - s, y1 = f.Y + f.Hd - s; return q.x >= x0 - .01 && q.y >= y0 - .01 && q.x + q.w <= x1 + .01 && q.y + q.h <= y1 + .01; };
   const over = (q, f) => q.x < f.X + f.Wd - .5 && q.x + q.w > f.X + .5 && q.y < f.Y + f.Hd - .5 && q.y + q.h > f.Y + .5;
   const nodes = designNodes(), safe = p.safe * PMM, colors = new Set();
   for (const n of nodes) {
@@ -383,9 +396,12 @@ function packPanel() {
   }
   if (pkRoot.contains(document.activeElement) && document.activeElement.tagName === 'INPUT') return; // pas pendant la saisie
   const p = doc.pack, M = packModel(p);
-  pkRoot.replaceChildren(el('div', { class: 'pk-tete' }, el('h2', {}, 'Packaging'), p && el('span', { class: 'pk-modele' }, M.name)), ...(p ? [dimsSec(p, M), fondSec(p), codesSec(), checksSec(), exportSec(p)] : [modelsSec()]));
+  const choose = !p || PK.choose;
+  pkRoot.replaceChildren(el('div', { class: 'pk-tete' }, el('h2', {}, 'Packaging'), p && !choose && el('span', { class: 'pk-modele' }, M.name),
+    p && choose && el('button', { type: 'button', class: 'btn petit', style: 'margin-left:auto', onclick: () => { PK.choose = false; packPanel(); } }, 'Retour')),
+    ...(choose ? [modelsSec(), makeSec()] : [dimsSec(p, M), fondSec(p), codesSec(), checksSec(), exportSec(p)]));
   // fenêtre 3D
-  pkView.hidden = !p || !PK.open3d; pkView.classList.toggle('grand', PK.big);
+  pkView.hidden = !p || !PK.open3d || choose; pkView.classList.toggle('grand', PK.big);
   if (p) {
     const vb = (l, y, pi) => el('button', { type: 'button', class: 'btn petit', onclick: () => { PK.yaw = y; PK.pitch = pi; } }, l);
     pkView.replaceChildren(el('div', { class: 'pk-vue-tete' }, el('strong', {}, 'Aperçu 3D'), vb('Face', 0, 0), vb('Dos', 180, 0), vb('Côté', -90, 0), vb('Dessus', 0, -88), vb('3/4', -32, -20),
@@ -396,17 +412,22 @@ function packPanel() {
   }
 }
 function modelsSec() {
-  const fams = ['Tous', 'Étiquettes', 'Boîtes'];
+  const fams = ['Tous', 'Étiquettes', 'Boîtes', 'Mes modèles'], lib = myModels();
   const prev = id => { const L = packLayout({ model: id, d: Object.fromEntries(PACK_MODELS[id].dims.map(([k, , v]) => [k, v])) }), s = 100 / Math.max(L.w, L.h);
     const svg = document.createElementNS('http://www.w3.org/2000/svg', 'svg'); svg.setAttribute('viewBox', `-4 -4 ${L.w * s + 8} ${L.h * s + 8}`); svg.setAttribute('aria-hidden', 'true');
     svg.innerHTML = L.faces.map(f => `<polygon points="${polyOf(f.radius ? { ...f, poly: roundPoly(f) } : f).map(([x, y]) => `${x * s},${y * s}`).join(' ')}" class="${f.glue ? 'colle' : f.design ? 'face' : 'rabat'}"/>`).join(''); return svg; };
   return pkSec('Choisis un modèle',
     el('div', { class: 'seg pk-fam', role: 'group', 'aria-label': 'Familles' }, fams.map(f => el('button', { type: 'button', 'aria-pressed': String(PK.fam === f), onclick: () => { PK.fam = f; packPanel(); } }, f))),
     el('div', { class: 'pk-modeles' }, Object.entries(PACK_MODELS).filter(([, m]) => PK.fam === 'Tous' || m.fam === PK.fam).map(([id, m]) =>
-      el('button', { type: 'button', class: 'pk-carte', onclick: () => packCreate(id) }, prev(id), el('span', {}, m.name)))),
+      el('button', { type: 'button', class: 'pk-carte', onclick: () => packCreate(id) }, prev(id), el('span', {}, m.name))),
+      (PK.fam === 'Tous' || PK.fam === 'Mes modèles') && lib.map(c => el('div', { class: 'pk-carte-perso' },
+        el('button', { type: 'button', class: 'pk-carte', onclick: () => packCreateCustom(c) }, customPreview(c), el('span', {}, c.name)),
+        ib('trash', `Supprimer le modèle « ${c.name} »`, () => { if (confirm(`Supprimer le modèle « ${c.name} » de Mes modèles ?`)) { saveMyModels(myModels().filter(q => q.id !== c.id)); packPanel(); } })))),
+    PK.fam === 'Mes modèles' && !lib.length && el('p', { class: 'vide' }, 'Aucun modèle pour l’instant : crée-en un ci-dessous, ou importe un gabarit SVG.'),
     el('p', { class: 'vide' }, 'Le gabarit arrive sur un nouveau plan de travail ; ton dessin actuel ne bouge pas.'));
 }
 function packCreate(id, keep) {
+  if (typeof id === 'object') return packCreateCustom(id, keep);
   const M = PACK_MODELS[id], d0 = Object.fromEntries(M.dims.map(([k, , v]) => [k, v])), d1 = Object.fromEntries(M.dims.map(([k, , v]) => [k, keep?.d?.[k] ?? v])), d = packError(id, d1) ? d0 : d1; // les cotes gardées si elles vont au nouveau modèle
   const ok = packApply({ model: id, d, bleed: keep?.bleed ?? 3, safe: keep?.safe ?? 3, minPt: keep?.minPt ?? 6, board: keep?.board || null }, keep ? 'Changer de modèle' : 'Nouveau packaging : ' + M.name);
   if (ok) { PK.checks = null; const b = packBoard(); if (b) fitBox(b, 60); packPanel(); }
@@ -418,20 +439,132 @@ function dimsSec(p, M) {
     el('div', { class: 'grille' }, M.dims.map(([k, l]) => el('div', { class: 'large' }, num(l, p.d[k], v => set(k, v), { min: 0, max: 2000, step: 1, unit: ' mm', key: 'pk' + k }))),
       num('Fond perdu', p.bleed, v => set('bleed', clamp(v, 0, 20), true), { min: 0, max: 20, unit: ' mm', key: 'pkb' }), num('Sécurité', p.safe, v => set('safe', clamp(v, 0, 30), true), { min: 0, max: 30, unit: ' mm', key: 'pks', title: 'Zone de sécurité : distance du bord où garder textes et logos' })),
     el('p', { class: 'vide pk-info' }, info),
-    el('div', { class: 'rangee' }, el('button', { type: 'button', class: 'btn', onclick: ev => { const a = ev.currentTarget, d = el('div', { class: 'pop menu', role: 'menu' }, Object.entries(PACK_MODELS).map(([id, m]) => el('button', { type: 'button', role: 'menuitem', onclick: () => { closePops(); packCreate(id, p); } }, m.name))); closePops(); document.body.append(d); placePop(d, a.getBoundingClientRect()); d.querySelector('button').focus(); } }, 'Changer de modèle'),
+    el('div', { class: 'rangee' }, el('button', { type: 'button', class: 'btn', onclick: ev => { const a = ev.currentTarget, d = el('div', { class: 'pop menu', role: 'menu' }, [...Object.entries(PACK_MODELS), ...myModels().map(c => [c, c])].map(([id, m]) => el('button', { type: 'button', role: 'menuitem', onclick: () => { closePops(); packCreate(id, p); } }, m.name))); closePops(); document.body.append(d); placePop(d, a.getBoundingClientRect()); d.querySelector('button').focus(); } }, 'Changer de modèle'),
+      el('button', { type: 'button', class: 'btn', onclick: () => { PK.choose = true; packPanel(); } }, 'Nouveau packaging'),
       !PK.open3d && el('button', { type: 'button', class: 'btn', onclick: () => { PK.open3d = true; packPanel(); } }, 'Voir en 3D')),
+    M.custom && el('p', { class: 'vide' }, 'Modèle perso : pour changer sa taille ou sa forme, modifie le dessin d’origine et recrée le modèle. L’aperçu montre le gabarit à plat.'),
     el('div', { class: 'pk-legende' }, [['cut', 'Coupe'], ['fold', 'Pli'], ['glue', 'Colle'], ['bleed', 'Fond perdu'], ['safe', 'Sécurité']].map(([k, l]) => el('span', {}, el('i', { style: `background:${PK_COL[k]}` }), l))));
 }
 const fr = v => round(v, 1).toString().replace('.', ',');
+
+// ---------- Modèles perso ----------
+const MY_KEY = 'tangente-modeles-packaging';
+const myModels = () => { try { return JSON.parse(localStorage.getItem(MY_KEY) || '[]'); } catch { return []; } };
+const saveMyModels = l => { try { localStorage.setItem(MY_KEY, JSON.stringify(l)); } catch { toast('Impossible d’enregistrer : le stockage du navigateur est plein.'); } };
+function customPreview(c) {
+  const s = 100 / Math.max(c.w, c.h, 1), svg = document.createElementNS('http://www.w3.org/2000/svg', 'svg'), k = [s, 0, 0, s, 0, 0];
+  svg.setAttribute('viewBox', `-4 -4 ${c.w * s + 8} ${c.h * s + 8}`); svg.setAttribute('aria-hidden', 'true');
+  svg.innerHTML = `<path class="face" fill-rule="evenodd" d="${toSvgD(mapSubs(c.cut, k), 1)}"/>${c.glue.map(g => `<path class="colle" d="${toSvgD(mapSubs(g, k), 1)}"/>`).join('')}${c.fold.length ? `<path class="pli" d="${toSvgD(mapSubs(c.fold, k), 1)}"/>` : ''}`;
+  return svg;
+}
+function packCreateCustom(c, keep) {
+  const ok = packApply({ model: 'custom', custom: clone(c), d: {}, bleed: keep?.bleed ?? 3, safe: keep?.safe ?? 3, minPt: keep?.minPt ?? 6, board: keep?.board || null }, keep ? 'Changer de modèle' : 'Nouveau packaging : ' + c.name);
+  if (ok) { PK.checks = null; PK.choose = false; const b = packBoard(); if (b) fitBox(b, 60); packPanel(); }
+}
+// Le rôle d'un trait du gabarit : donné à la main (n.packRole), sinon deviné comme le font les imprimeurs
+const ROLES = { cut: 'Coupe', fold: 'Pli', glue: 'Colle', skip: 'Ignorer' };
+function guessRole(n, names = '') {
+  const t = (names + ' ' + (n.name || '')).toLowerCase();
+  if (/perdu|bleed|s[ée]curit|safe|marge|cote|dimension|texte|text/.test(t)) return 'skip';
+  if (/colle|glue|adh[ée]si/.test(t)) return 'glue';
+  if (/pli|fold|crease|rain|score/.test(t)) return 'fold';
+  if (/coupe|cut|d[ée]coupe|die|trim/.test(t)) return 'cut';
+  const st = (n.strokes || []).find(isOn), fl = (n.fills || []).find(isOn);
+  if (st?.dash?.length) return 'fold';
+  if (!st && fl) return 'glue';
+  return 'cut';
+}
+const roleOf = n => n.packRole || guessRole(n);
+const pathLeaves = list => list.flatMap(n => n.hidden ? [] : n.type === 'group' ? pathLeaves(n.children) : n.type === 'path' || n.type === 'shape' ? [n] : []);
+// Relie les bouts de traits de coupe ouverts (fréquent dans les gabarits importés) en contours fermés
+function joinOpen(subs, tol) {
+  const open = subs.filter(q => !q.closed && q.pts.length > 1).map(q => ({ closed: false, pts: q.pts.map(p => ({ ...p })) })), done = subs.filter(q => q.closed);
+  const rev = q => { q.pts.reverse(); q.pts.forEach(p => { [p.ix, p.iy, p.ox, p.oy] = [p.ox, p.oy, p.ix, p.iy]; }); };
+  const near = (a, b) => Math.hypot(a.x - b.x, a.y - b.y) <= tol;
+  const append = (c, q) => { const a = c.pts.at(-1), b = q.pts.shift(); a.ox = b.ox; a.oy = b.oy; c.pts.push(...q.pts); }; // le point commun n'est gardé qu'une fois
+  const prepend = (c, q) => { const a = c.pts[0], b = q.pts.pop(); a.ix = b.ix; a.iy = b.iy; c.pts.unshift(...q.pts); };
+  while (open.length) {
+    const c = open.shift();
+    for (let grown = true; grown;) {
+      grown = false;
+      if (c.pts.length > 2 && near(c.pts[0], c.pts.at(-1))) { const e = c.pts.pop(); c.pts[0].ix = e.ix; c.pts[0].iy = e.iy; c.closed = true; break; }
+      for (let i = 0; i < open.length; i++) {
+        const q = open[i], A = c.pts[0], Z = c.pts.at(-1);
+        if (near(Z, q.pts[0])) append(c, q); else if (near(Z, q.pts.at(-1))) { rev(q); append(c, q); }
+        else if (near(A, q.pts.at(-1))) prepend(c, q); else if (near(A, q.pts[0])) { rev(q); prepend(c, q); }
+        else continue;
+        open.splice(i, 1); grown = true; break;
+      }
+    }
+    done.push(c);
+  }
+  return done;
+}
+// Fabrique un modèle depuis des traits du document (coordonnées du document) : { model } ou { error }
+function modelFromNodes(nodes, name, names = new Map()) {
+  const by = { cut: [], fold: [], glue: [] };
+  for (const n of pathLeaves(nodes)) { const r = n.packRole || guessRole(n, names.get(n.id) || ''); if (by[r]) by[r].push(...geom(n).map(q => ({ closed: q.closed, pts: q.pts.map(p => ({ ...p })) }))); }
+  if (!by.cut.length) return { error: 'Aucun trait de coupe : marque le contour comme « Coupe ».' };
+  const joined = joinOpen(by.cut, PMM * .5), loops = joined.filter(q => q.closed && q.pts.length > 2), loose = joined.filter(q => !q.closed);
+  if (!loops.length) return { error: 'La coupe n’est pas fermée : son contour doit faire le tour complet de la forme.' };
+  // pair-impair : une forme dans une autre fait un trou (une fenêtre) ; l'intersection avec le grand contour remet les sens de tracé d'aplomb
+  const outer = loops.reduce((m, q) => { const b = subsBounds([q]); return b.w * b.h > m.a ? { q, a: b.w * b.h } : m; }, { a: -1 }).q;
+  const cut = loops.length > 1 ? boolSubs([{ subs: loops, rule: 'evenodd' }, { subs: [outer], rule: 'nonzero' }], 'intersect') : loops;
+  const b = subsBounds(cut), M = [1 / PMM, 0, 0, 1 / PMM, -b.x / PMM, -b.y / PMM];
+  const glue = by.glue.filter(q => q.closed).map(q => mapSubs([q], M));
+  const model = { id: uid(), name: name || 'Mon modèle', w: b.w / PMM, h: b.h / PMM, cut: mapSubs(cut, M), fold: mapSubs([...by.fold, ...loose], M), glue };
+  if (model.w < 5 || model.h < 5) return { error: 'Le gabarit fait moins de 5 mm : vérifie l’échelle du dessin.' };
+  return { model, loose: loose.length };
+}
+function saveAndUse(res) {
+  if (res.error) { toast(res.error); return; }
+  saveMyModels([...myModels(), res.model]); PK.fam = 'Mes modèles';
+  packCreateCustom(res.model);
+  toast(`Modèle « ${res.model.name} » créé (${fr(res.model.w)} × ${fr(res.model.h)} mm) et rangé dans Mes modèles.` + (res.loose ? ` ${res.loose} trait${res.loose > 1 ? 's' : ''} de coupe non fermé${res.loose > 1 ? 's' : ''} gardé${res.loose > 1 ? 's' : ''} comme pli : vérifie le gabarit.` : ''));
+}
+// Importer un gabarit SVG (Illustrator, Inkscape, imprimeur…) : unités en mm respectées
+function importDieline(txt, fileName) {
+  const root = paper.project.importSVG(txt, { insert: false, expandShapes: true, applyMatrix: true }); if (!root) { toast('Ce fichier SVG ne se lit pas.'); return; }
+  // la lecture du SVG convertit déjà les mm, cm, pt… du fichier en unités du document (96 par pouce)
+  const nodes = [], names = new Map(), hex = c => rgbHex([c.red * 255, c.green * 255, c.blue * 255]);
+  const walk = (it, trail) => {
+    const t = trail + ' ' + (it.name || '');
+    if (it.clipMask) return; // le cadre du fichier, pas un trait du gabarit
+    if (it instanceof paper.Path || it instanceof paper.CompoundPath) {
+      const subs = fromPaper(it); if (!subs.length) return;
+      const n = mkPath(subs, it.fillColor && it.fillColor.alpha !== 0 ? [{ type: 'solid', color: hex(it.fillColor.convert('rgb')), opacity: 1, on: true }] : [],
+        it.strokeColor && it.strokeWidth ? [{ ...clone(S.stroke), color: hex(it.strokeColor.convert('rgb')), dash: it.dashArray?.length ? [...it.dashArray] : [] }] : [], it.name || 'Trait');
+      nodes.push(n); names.set(n.id, t); return;
+    }
+    (it.children || []).forEach(c => walk(c, t));
+  };
+  walk(root, '');
+  if (!nodes.length) { toast('Aucun trait dans ce fichier.'); return; }
+  saveAndUse(modelFromNodes(nodes, fileName.replace(/\.svg$/i, ''), names));
+}
+function makeSec() {
+  const sel = pathLeaves(sels()), count = r => sel.filter(n => roleOf(n) === r).length;
+  const name = el('input', { class: 'pk-champ', placeholder: 'Nom du modèle', 'aria-label': 'Nom du modèle', value: '' });
+  const tag = r => el('button', { type: 'button', class: 'btn petit', disabled: !sel.length, onclick: () => { edit('Rôle dans le gabarit', q => { pathLeaves([q]).forEach(z => { z.packRole = r; }); }); packPanel(); } }, ROLES[r]);
+  const file = el('input', { type: 'file', accept: '.svg,image/svg+xml', hidden: true, onchange: async e => { const f = e.target.files[0]; e.target.value = ''; if (f) importDieline(await f.text(), f.name); } });
+  return pkSec('Créer ou importer un modèle',
+    el('p', { class: 'vide' }, 'Dessine ton gabarit avec les outils (Studio), sélectionne-le, dis ce qu’est chaque trait, puis crée le modèle. Un trait en pointillés est pris pour un pli, une forme pleine sans contour pour de la colle, le reste pour la coupe.'),
+    sel.length ? el('p', { class: 'pk-info' }, `Sélection : ${count('cut')} coupe · ${count('fold')} pli · ${count('glue')} colle` + (count('skip') ? ` · ${count('skip')} ignoré` : ''))
+      : el('p', { class: 'vide' }, 'Rien de sélectionné.'),
+    el('div', { class: 'rangee' }, el('span', { class: 'pk-l', style: 'margin:0;align-self:center' }, 'La sélection est :'), tag('cut'), tag('fold'), tag('glue'), tag('skip')),
+    el('div', { class: 'rangee' }, name, el('button', { type: 'button', class: 'btn', disabled: !sel.length, onclick: () => saveAndUse(modelFromNodes(sels(), name.value.trim() || 'Mon modèle')) }, 'Créer le modèle')),
+    el('div', { class: 'rangee' }, el('button', { type: 'button', class: 'btn', onclick: () => file.click() }, 'Importer un gabarit SVG…'), file),
+    el('p', { class: 'vide' }, 'Gabarit SVG d’imprimeur ou d’Illustrator : les calques nommés coupe / cut, pli / fold, colle / glue sont reconnus, les tailles en mm sont respectées. Le fond perdu et la zone de sécurité sont recalculés.'));
+}
 // Le tracé d'un fond : tout le packaging, ou une face (il dépasse du fond perdu sauf sur les plis). Recalculé quand les cotes changent.
 function fondSubs(target, p, L, o) {
   const fs = absFaces(L, o), bl = p.bleed * PMM;
   if (target === 'all') { // tout le gabarit sauf les zones de colle (l'encre empêche la colle de prendre)
-    const all = LPE.offset.run(boolSubs(L.faces.map(f => ({ subs: [faceSubs(f, o)], rule: 'nonzero' })), 'union'), { d: bl, join: 'miter' }), glue = fs.filter(f => f.glue);
-    return glue.length ? boolSubs([{ subs: all, rule: 'nonzero' }, ...glue.map(f => ({ subs: [glueKnock(f, o, bl)], rule: 'nonzero' }))], 'subtract') : all; }
+    const all = LPE.offset.run(boolSubs(L.faces.map(f => ({ subs: faceAll(f, o), rule: 'nonzero' })), 'union'), { d: bl, join: 'miter' }), glue = fs.filter(f => f.glue);
+    return glue.length ? boolSubs([{ subs: all, rule: 'nonzero' }, ...glue.map(f => ({ subs: f.subs ? LPE.offset.run(faceAll(f, o), { d: bl, join: 'miter' }) : [glueKnock(f, o, bl)], rule: 'nonzero' }))], 'subtract') : all; }
   const f = fs.find(z => z.id === target); if (!f) return null;
   const hinge = side => fs.some(z => (z.parent === f.id && z.side === side) || (f.parent === z.id && f.side === { above: 'below', below: 'above', left: 'right', right: 'left' }[side]));
-  if (f.ellipse || f.radius) return LPE.offset.run([faceSubs(f, o)], { d: bl, join: 'round' });
+  if (f.ellipse || f.radius || f.subs) return LPE.offset.run(faceAll(f, o), { d: bl, join: 'round' });
   const x0 = f.X - (hinge('left') ? 0 : bl), x1 = f.X + f.Wd + (hinge('right') ? 0 : bl), y0 = f.Y - (hinge('above') ? 0 : bl), y1 = f.Y + f.Hd + (hinge('below') ? 0 : bl);
   return [{ closed: true, pts: [P(x0, y0), P(x1, y0), P(x1, y1), P(x0, y1)] }];
 }
@@ -505,13 +638,14 @@ function packPrint(what) { // 'design' | 'tout' | 'gabarit'
 function packDielineSvg() {
   const p = doc.pack, L = packLayout(p), m = p.bleed + 6, W = L.w + 2 * m, H = L.h + 2 * m, f = v => round(v, 3);
   const pts = poly => poly.map(([x, y]) => `${f(x + m)},${f(y + m)}`).join(' ');
-  const cut = boolSubs(L.faces.map(z => ({ subs: [faceSubs(z, { x: m * PMM, y: m * PMM })], rule: 'nonzero' })), 'union');
-  const d = cut.map(s => 'M' + s.pts.map(q => `${f(q.x / PMM)},${f(q.y / PMM)}`).join('L') + 'Z').join('');
-  const folds = L.faces.map(z => hingeOf(z, L.faces)).filter(Boolean).map(h => `<line x1="${f(h.a[0] + m)}" y1="${f(h.a[1] + m)}" x2="${f(h.b[0] + m)}" y2="${f(h.b[1] + m)}"/>`).join('');
+  const cut = boolSubs(L.faces.map(z => ({ subs: faceAll(z, { x: m * PMM, y: m * PMM }), rule: 'nonzero' })), 'union');
+  const toMm = subs => mapSubs(subs, [1 / PMM, 0, 0, 1 / PMM, 0, 0]), d = toSvgD(toMm(cut), 3);
+  const folds = L.faces.map(z => hingeOf(z, L.faces)).filter(Boolean).map(h => `<line x1="${f(h.a[0] + m)}" y1="${f(h.a[1] + m)}" x2="${f(h.b[0] + m)}" y2="${f(h.b[1] + m)}"/>`).join('')
+    + (L.M.custom?.fold.length ? `<path d="${toSvgD(mapSubs(L.M.custom.fold, [1, 0, 0, 1, m, m]), 3)}"/>` : '');
   const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="${f(W)}mm" height="${f(H)}mm" viewBox="0 0 ${f(W)} ${f(H)}">
 <g id="Coupe" fill="none" stroke="${PK_COL.cut}" stroke-width=".25"><path d="${d}"/></g>
 <g id="Pli" fill="none" stroke="${PK_COL.fold}" stroke-width=".25" stroke-dasharray="3 1.5">${folds}</g>
-<g id="Colle" fill="${PK_COL.glue}" fill-opacity=".25" stroke="none">${L.faces.filter(z => z.glue).map(z => `<polygon points="${pts(polyOf(z))}"/>`).join('')}</g>
+<g id="Colle" fill="${PK_COL.glue}" fill-opacity=".25" stroke="none">${L.faces.filter(z => z.glue).map(z => z.subs ? `<path d="${toSvgD(mapSubs(z.subs, [1, 0, 0, 1, m, m]), 3)}"/>` : `<polygon points="${pts(polyOf(z))}"/>`).join('')}</g>
 </svg>`;
   download(new Blob([svg], { type: 'image/svg+xml' }), slug(L.M.name) + '-gabarit.svg'); toast('Gabarit exporté : calques Coupe, Pli et Colle, en mm.');
 }
