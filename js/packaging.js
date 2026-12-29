@@ -72,9 +72,49 @@ const PACK_MODELS = {
 };
 const packModel = p => p?.model === 'custom' ? customModel(p.custom) : PACK_MODELS[p?.model];
 // Un modèle perso (dessiné dans l'app ou importé) : { name, w, h (mm), cut, fold, glue : sous-tracés en mm }
-const customModel = c => c && { name: c.name, fam: 'Mes modèles', dims: [], view: 'flat', custom: c, faces: () => [
-  { id: 'all', name: c.name, x: 0, y: 0, w: c.w, h: c.h, subs: c.cut, poly: flatPoly(c.cut), design: true },
-  ...c.glue.map((g, i) => { const b = subsBounds(g); return { id: 'glue' + i, name: 'Zone de colle', x: b.x, y: b.y, w: b.w, h: b.h, subs: g, poly: flatPoly(g), glue: true }; })] };
+const customModel = c => { if (!c) return null; const pans = customPans(c), fold = pans.length > 1;
+  return { name: c.name, fam: 'Mes modèles', dims: [], view: fold ? 'fold' : 'flat', custom: c, faces: () => [
+    ...(fold ? clone(pans) : [{ id: 'all', name: c.name, x: 0, y: 0, w: c.w, h: c.h, subs: c.cut, poly: flatPoly(c.cut), design: true }]),
+    ...c.glue.map((g, i) => { const b = subsBounds(g), poly = flatPoly(g), m = poly.reduce((a, [x, y]) => [a[0] + x / poly.length, a[1] + y / poly.length], [0, 0]), on = fold && pans.find(q => pip(q.poly, m));
+      return { id: 'glue' + i, name: 'Zone de colle', x: b.x, y: b.y, w: b.w, h: b.h, subs: g, poly, glue: true, ...(on ? { parent: on.id, hinge: on.hinge || { a: [0, 0], b: [1, 0] }, angle: 0, follow: true } : {}) }; })] }; };
+const pip = (poly, [x, y]) => { let o = false; for (let i = 0, j = poly.length - 1; i < poly.length; j = i++) { const [xi, yi] = poly[i], [xj, yj] = poly[j]; if ((yi > y) !== (yj > y) && x < (xj - xi) * (y - yi) / (yj - yi) + xi) o = !o; } return o; };
+// Les pans d'un gabarit perso : la découpe partagée le long des plis. Chaque pan tourne autour du pli qui le relie au pan principal (le plus grand).
+const PANS = new Map();
+function customPans(c) {
+  const key = c.id + '|' + JSON.stringify([c.cut, c.fold]).length + '|' + c.w + 'x' + c.h; if (PANS.has(key)) return PANS.get(key);
+  let out = []; try { out = splitPans(c); } catch (e) { console.warn('Pans du gabarit', e); }
+  if (PANS.size > 20) PANS.clear(); PANS.set(key, out); return out;
+}
+function splitPans(c) {
+  // les plis : segments droits, prolongés d'un rien pour bien toucher la découpe
+  const segs = []; for (const q of flattenSubs(c.fold, .5)) { const pts = q.closed ? [...q.pts, q.pts[0]] : q.pts;
+    let a = pts[0]; for (let i = 1; i < pts.length; i++) { const b = pts[i], n = pts[i + 1]; // on fusionne les points alignés
+      if (n && Math.abs((b.x - a.x) * (n.y - a.y) - (b.y - a.y) * (n.x - a.x)) < .05 * Math.hypot(n.x - a.x, n.y - a.y)) continue;
+      if (Math.hypot(b.x - a.x, b.y - a.y) > 2) segs.push([a, b]); a = b; } }
+  if (!segs.length) return [];
+  const w = .03, strip = ([a, b]) => { const L = Math.hypot(b.x - a.x, b.y - a.y), ux = (b.x - a.x) / L, uy = (b.y - a.y) / L, e = .6, nx = -uy * w, ny = ux * w, A = { x: a.x - ux * e, y: a.y - uy * e }, B = { x: b.x + ux * e, y: b.y + uy * e };
+    return { closed: true, pts: [P(A.x + nx, A.y + ny), P(B.x + nx, B.y + ny), P(B.x - nx, B.y - ny), P(A.x - nx, A.y - ny)] }; };
+  const parts = flattenSubs(boolSubs([{ subs: c.cut, rule: 'evenodd' }, { subs: segs.map(strip), rule: 'nonzero' }], 'subtract'), .5).filter(q => q.pts.length > 2).map(q => ({ poly: q.pts.map(p => [p.x, p.y]), area: polyArea(q.pts) }));
+  // contours extérieurs (pas dans un autre) = pans ; les trous sont ignorés dans l'aperçu
+  const pans = parts.filter(q => q.area > 4 && !parts.some(o => o !== q && o.area > q.area && pip(o.poly, q.poly[0]))).sort((a, b) => b.area - a.area);
+  if (pans.length < 2) return [];
+  pans.forEach((q, i) => { const xs = q.poly.map(p => p[0]), ys = q.poly.map(p => p[1]); q.x = Math.min(...xs); q.y = Math.min(...ys); q.w = Math.max(...xs) - q.x; q.h = Math.max(...ys) - q.y;
+    q.c = [q.poly.reduce((a, p) => a + p[0], 0) / q.poly.length, q.poly.reduce((a, p) => a + p[1], 0) / q.poly.length]; q.i = i; });
+  // quels pans se touchent par un pli
+  const edges = []; for (const [a, b] of segs) { const L = Math.hypot(b.x - a.x, b.y - a.y), nx = -(b.y - a.y) / L * .4, ny = (b.x - a.x) / L * .4, hit = new Map();
+    for (const t of [.2, .35, .5, .65, .8]) { const m = [a.x + (b.x - a.x) * t, a.y + (b.y - a.y) * t], A = pans.find(q => pip(q.poly, [m[0] + nx, m[1] + ny])), B = pans.find(q => pip(q.poly, [m[0] - nx, m[1] - ny]));
+      if (A && B && A !== B) { const k = Math.min(A.i, B.i) + '-' + Math.max(A.i, B.i); hit.set(k, [A, B]); } }
+    for (const [A, B] of hit.values()) edges.push({ A, B, a: [a.x, a.y], b: [b.x, b.y] }); }
+  // arbre depuis le pan principal : parmi les grands pans, celui qui a le plus de plis autour de lui
+  const deg = q => edges.filter(e => e.A === q || e.B === q).length, big = pans.filter(q => q.area >= pans[0].area * .6);
+  const root = big.sort((a, b) => deg(b) - deg(a) || b.area - a.area)[0]; pans.splice(pans.indexOf(root), 1); pans.unshift(root); pans.forEach((q, i) => { q.i = i; });
+  const seen = new Set([root]), queue = [root];
+  while (queue.length) { const p = queue.shift(); for (const e of edges) { const q = e.A === p ? e.B : e.B === p ? e.A : null; if (!q || seen.has(q)) continue; seen.add(q); q.parent = p; q.hinge = { a: e.a, b: e.b }; queue.push(q); } }
+  // noms lisibles : selon la place autour du pan principal
+  const where = q => { const dx = q.c[0] - root.c[0], dy = q.c[1] - root.c[1]; return Math.abs(dx) > Math.abs(dy) ? (dx < 0 ? 'à gauche' : 'à droite') : (dy < 0 ? 'en haut' : 'en bas'); };
+  return pans.map((q, i) => ({ id: 'pan' + i, name: i ? `Pan ${i + 1} (${where(q)})` : 'Pan principal', x: q.x, y: q.y, w: q.w, h: q.h, poly: q.poly, design: true,
+    ...(q.parent ? { parent: 'pan' + q.parent.i, hinge: q.hinge, angle: 90 } : {}) }));
+}
 const flatPoly = subs => { const s = flattenSubs(subs, .8).filter(q => q.closed && q.pts.length > 2).sort((a, b) => polyArea(b.pts) - polyArea(a.pts))[0]; return s ? s.pts.map(p => [p.x, p.y]) : [[0, 0]]; };
 const polyArea = pts => Math.abs(pts.reduce((a, p, i) => { const q = pts[(i + 1) % pts.length]; return a + p.x * q.y - q.x * p.y; }, 0) / 2);
 function packLayout(p) {
@@ -84,7 +124,8 @@ function packLayout(p) {
   for (const f of faces) for (const [x, y] of polyOf(f)) { x0 = Math.min(x0, x); y0 = Math.min(y0, y); x1 = Math.max(x1, x); y1 = Math.max(y1, y); }
   if (M.custom) { x0 = 0; y0 = 0; x1 = M.custom.w; y1 = M.custom.h; } // déjà calé sur 0, 0
   faces.forEach(f => { f.x -= x0; f.y -= y0; if (f.poly) f.poly = f.poly.map(([x, y]) => [x - x0, y - y0]); });
-  return { faces, w: x1 - x0, h: y1 - y0, M };
+  faces.forEach(f => { if (f.hinge) f.hinge = { a: [f.hinge.a[0] - x0, f.hinge.a[1] - y0], b: [f.hinge.b[0] - x0, f.hinge.b[1] - y0] }; });
+  return { faces, w: x1 - x0, h: y1 - y0, M, p };
 }
 function packError(model, d) {
   const M = PACK_MODELS[model]; if (!M) return null;
@@ -292,7 +333,7 @@ const tr = (x, y, z = 0) => [1, 0, 0, x, 0, 1, 0, y, 0, 0, 1, z];
 const easeIO = u => u < .5 ? 4 * u * u * u : 1 - (-2 * u + 2) ** 3 / 2;
 function foldStages(L) {
   const faces = L.faces, depth = f => { let d = 0; for (let q = f; q?.parent; q = faces.find(z => z.id === q.parent)) d++; return d; };
-  const at = new Map(faces.filter(f => f.parent).map(f => [f.id, L.M.seq?.[f.id] ?? depth(f) - 1])), end = Math.max(0, ...at.values()) + 1;
+  const at = new Map(faces.filter(f => f.parent && !f.follow).map(f => [f.id, L.p?.seq?.[f.id] ?? L.M.seq?.[f.id] ?? depth(f) - 1])), end = Math.max(0, ...at.values()) + 1;
   return f => t => { const s = at.get(f.id); return s == null ? 1 : easeIO(clamp(t * end - s, 0, 1)); };
 }
 function packPrims(L, fold) {
@@ -302,7 +343,12 @@ function packPrims(L, fold) {
     const world = f => {
       if (W.has(f.id)) return W.get(f.id);
       const p = faces.find(q => q.id === f.parent); let m = M3I;
-      if (p) { const h = hingeOf(f, faces), a = f.angle * stage(f)(fold) * Math.PI / 180, sgn = f.side === 'above' || f.side === 'right' ? 1 : -1;
+      const ang = L.p?.angles?.[f.id] ?? f.angle;
+      if (p && f.hinge) { const a = ang * stage(f)(fold) * Math.PI / 180, [ax, ay] = f.hinge.a, [bx, by] = f.hinge.b, l = Math.hypot(bx - ax, by - ay) || 1, mid = polyOf(f).reduce((s, [x, y], i, A) => [s[0] + x / A.length, s[1] + y / A.length], [0, 0]);
+        let ux = (bx - ax) / l, uy = (by - ay) / l; if (ux * (mid[1] - ay) - uy * (mid[0] - ax) > 0) { ux = -ux; uy = -uy; } // le pan part vers l'arrière, l'impression reste dehors
+        const c = Math.cos(a), s = Math.sin(a), k = 1 - c, R0 = [c + ux * ux * k, ux * uy * k, uy * s, 0, ux * uy * k, c + uy * uy * k, -ux * s, 0, -uy * s, ux * s, c, 0];
+        m = m3(world(p), m3(tr(ax, ay), m3(R0, tr(-ax, -ay)))); }
+      else if (p) { const h = hingeOf(f, faces), a = ang * stage(f)(fold) * Math.PI / 180, sgn = f.side === 'above' || f.side === 'right' ? 1 : -1;
         const R = h.axis === 'x' ? m3(tr(0, h.at), m3(rX(sgn * a), tr(0, -h.at))) : m3(tr(h.at, 0), m3(rY(sgn * a), tr(-h.at, 0))); m = m3(world(p), R); }
       W.set(f.id, m); return m;
     };
@@ -410,7 +456,7 @@ function pkRender() { if (!pkCanvas) return; const r = pkCanvas.getBoundingClien
   if (pkCanvas.width !== w || pkCanvas.height !== h) { pkCanvas.width = w; pkCanvas.height = h; } pkCanvas.dataset.k = ''; render3D(pkCanvas); }
 // Fermer / ouvrir la boîte en animation (≈ 3 s), le curseur suit
 function packPlay(to) {
-  cancelAnimationFrame(PK.anim?.raf); const from = PK.fold, dur = 3200 * Math.abs(to - from); if (dur < 30) { PK.fold = to; pkRender(); return; }
+  cancelAnimationFrame(PK.anim?.raf); const from = PK.fold, dur = (curPack()?.foldDur || 3.2) * 1000 * Math.abs(to - from); if (dur < 30) { PK.fold = to; pkRender(); return; }
   const t0 = performance.now(), a = PK.anim = { to };
   const step = now => { if (PK.anim !== a) return; const u = clamp((now - t0) / dur, 0, 1); PK.fold = from + (to - from) * u;
     const i = pkView?.querySelector('input[aria-label="Plier la boîte"]'); if (i) i.value = Math.round(PK.fold * 100);
@@ -446,7 +492,7 @@ function packPanel() {
   const choose = !p || PK.choose;
   pkRoot.replaceChildren(el('div', { class: 'pk-tete' }, el('h2', {}, 'Packaging'), p && !choose && el('span', { class: 'pk-modele' }, M.name),
     p && choose && el('button', { type: 'button', class: 'btn petit', style: 'margin-left:auto', onclick: () => { PK.choose = false; packPanel(); } }, 'Retour')),
-    ...(choose ? [modelsSec(), makeSec()] : [listSec(p), dimsSec(p, M), fondSec(p), codesSec(), checksSec(), exportSec(p)]));
+    ...(choose ? [modelsSec(), makeSec()] : [listSec(p), dimsSec(p, M), M.view === 'fold' && foldSec(p), fondSec(p), codesSec(), checksSec(), exportSec(p)]));
   // fenêtre 3D
   pkView.hidden = !p || !PK.open3d || choose; pkView.classList.toggle('grand', PK.big);
   if (p) {
@@ -489,7 +535,7 @@ function dimsSec(p, M) {
     el('div', { class: 'rangee' }, el('button', { type: 'button', class: 'btn', onclick: ev => { const a = ev.currentTarget, d = el('div', { class: 'pop menu', role: 'menu' }, [...Object.entries(PACK_MODELS), ...myModels().map(c => [c, c])].map(([id, m]) => el('button', { type: 'button', role: 'menuitem', onclick: () => { closePops(); packCreate(id, p); } }, m.name))); closePops(); document.body.append(d); placePop(d, a.getBoundingClientRect()); d.querySelector('button').focus(); } }, 'Changer de modèle'),
       el('button', { type: 'button', class: 'btn', onclick: () => { PK.choose = true; packPanel(); } }, 'Nouveau packaging'),
       !PK.open3d && el('button', { type: 'button', class: 'btn', onclick: () => { PK.open3d = true; packPanel(); } }, 'Voir en 3D')),
-    M.custom && el('p', { class: 'vide' }, 'Modèle perso : pour changer sa taille ou sa forme, modifie le dessin d’origine et recrée le modèle. L’aperçu montre le gabarit à plat.'),
+    M.custom && el('p', { class: 'vide' }, M.view === 'fold' ? 'Modèle perso : ses pans sont trouvés le long des plis et se plient dans l’aperçu 3D. Pour changer sa taille ou sa forme, modifie le dessin d’origine et recrée le modèle.' : 'Modèle perso : pour changer sa taille ou sa forme, modifie le dessin d’origine et recrée le modèle. Aucun pli ne sépare la découpe en pans : l’aperçu le montre à plat.'),
     el('div', { class: 'pk-legende' }, [['cut', 'Coupe'], ['fold', 'Pli'], ['glue', 'Colle'], ['bleed', 'Fond perdu'], ['safe', 'Sécurité']].map(([k, l]) => el('span', {}, el('i', { style: `background:${PK_COL[k]}` }), l))));
 }
 const fr = v => round(v, 1).toString().replace('.', ',');
@@ -733,6 +779,9 @@ function listSec(p) {
 let pkTags = [], pkDrag = null;
 function drawPackTags(ctx) {
   pkTags = []; if (!PK.on || !doc?.nodes) return; const cur = curPack();
+  if (PK.hiFace && cur) { const L = packLayout(cur), o = packOrigin(cur), f = L?.faces.find(q => q.id === PK.hiFace);
+    if (f) { ctx.save(); ctx.beginPath(); polyOf(f).forEach(([x, y], i) => { const q = toScr({ x: o.x + x * PMM, y: o.y + y * PMM }); i ? ctx.lineTo(q.x, q.y) : ctx.moveTo(q.x, q.y); }); ctx.closePath();
+      ctx.fillStyle = 'rgba(58,87,200,.18)'; ctx.fill(); ctx.lineWidth = 2; ctx.strokeStyle = '#3A57C8'; ctx.stroke(); ctx.restore(); } }
   ctx.save(); ctx.font = '600 12px "Plex Cond", sans-serif'; ctx.textBaseline = 'middle';
   for (const p of packs()) {
     const r = packRect(p), a = toScr(r), b = toScr({ x: r.x + r.w, y: r.y + r.h }), on = p === cur;
@@ -815,4 +864,61 @@ dessus.addEventListener('pointercancel', pkDrop, true);
     rUI.apply(this, arguments); if (PK.on) packPanel(); };
   if (localStorage.getItem('tangente-mode') === 'packaging') { const wait = () => doc && hist?.nodes ? packToggle(true) : setTimeout(wait, 100); setTimeout(wait, 0); }
   CMD.push(C('packaging', 'Packaging', () => packToggle(!PK.on)));
+}
+
+// ---------- Animation de pliage : ordre et angle de chaque pan, réglables, à importer et exporter ----------
+// Fichier .json : { format: 'tangente-pliage', version: 1, modele, duree (s), pans: [{ id, nom, etape (1 = en premier), angle (°) }] }
+const foldFaces = L => L.faces.filter(f => f.parent && !f.follow);
+function foldSteps(L) { // l'étape de chaque pan telle que jouée (0 = en premier)
+  const faces = L.faces, depth = f => { let d = 0; for (let q = f; q?.parent; q = faces.find(z => z.id === q.parent)) d++; return d; };
+  return new Map(foldFaces(L).map(f => [f.id, L.p?.seq?.[f.id] ?? L.M.seq?.[f.id] ?? depth(f) - 1]));
+}
+function foldSet(label, fn) { const p = curPack(); if (!p) return; fn(p); commit(label); pkRender(); packPanel(); }
+function foldExport(p) {
+  const L = packLayout(p), st = foldSteps(L);
+  const data = { format: 'tangente-pliage', version: 1, modele: p.model === 'custom' ? p.custom.name : p.model, duree: p.foldDur || 3.2,
+    pans: foldFaces(L).map(f => ({ id: f.id, nom: foldNames(L).get(f.id), etape: round(st.get(f.id) + 1, 2), angle: round(p.angles?.[f.id] ?? f.angle, 1) })) };
+  download(new Blob([JSON.stringify(data, null, 2)], { type: 'application/json' }), slug(packName(p)) + '-pliage.json'); toast('Animation de pliage exportée.');
+}
+function foldImport(txt, fileName) {
+  let j; try { j = JSON.parse(txt); } catch { toast(`${fileName} n’est pas un fichier JSON lisible.`); return; }
+  if (j?.format !== 'tangente-pliage' || !Array.isArray(j.pans)) { toast(`${fileName} n’est pas une animation de pliage Tangente (il manque « format: tangente-pliage » et la liste des pans).`); return; }
+  const p = curPack(), L = p && packLayout(p); if (!L) return;
+  const fs = foldFaces(L), nm = foldNames(L), used = new Set(), seq = {}, angles = {}; let n = 0;
+  for (const e of j.pans) { // par identifiant, sinon par nom
+    const f = fs.find(q => q.id === e.id && !used.has(q)) || fs.find(q => nm.get(q.id) === e.nom && !used.has(q)) || fs.find(q => q.name === e.nom && !used.has(q)); if (!f) continue; used.add(f); n++;
+    if (Number.isFinite(+e.etape)) seq[f.id] = Math.max(0, +e.etape - 1);
+    if (Number.isFinite(+e.angle)) angles[f.id] = clamp(+e.angle, -180, 180); }
+  if (!n) { toast(`Aucun pan de ${fileName} ne correspond à ce packaging : l’animation a été faite pour un autre modèle.`); return; }
+  foldSet('Importer une animation de pliage', q => { q.seq = { ...(q.seq || {}), ...seq }; q.angles = { ...(q.angles || {}), ...angles }; if (j.duree > 0) q.foldDur = clamp(+j.duree, .5, 30); });
+  toast(`Animation de pliage importée : ${n} pan${n > 1 ? 's' : ''} sur ${fs.length}` + (n < fs.length ? ' (les autres gardent leur réglage)' : '') + '.');
+  PK.open3d = true; PK.fold = 0; packPanel(); setTimeout(() => packPlay(1), 300);
+}
+// Deux pans du même nom : on précise où ils sont sur le gabarit
+function foldNames(L) {
+  const fs = foldFaces(L), mid = f => { const P = polyOf(f); return [P.reduce((a, q) => a + q[0], 0) / P.length, P.reduce((a, q) => a + q[1], 0) / P.length]; }, o = new Map();
+  for (const f of fs) { const twins = fs.filter(q => q.name === f.name); if (twins.length < 2) { o.set(f.id, f.name); continue; }
+    const [x, y] = mid(f), xs = twins.map(q => mid(q)[0]), ys = twins.map(q => mid(q)[1]), cx = (Math.min(...xs) + Math.max(...xs)) / 2, cy = (Math.min(...ys) + Math.max(...ys)) / 2;
+    const v = Math.max(...ys) - Math.min(...ys) > 1 ? (y < cy ? 'haut' : 'bas') : '', h = Math.max(...xs) - Math.min(...xs) > 1 ? (x < cx ? 'gauche' : 'droite') : '';
+    o.set(f.id, `${f.name} (${[v, h].filter(Boolean).join(', ')})`); }
+  return o;
+}
+function foldSec(p) {
+  const L = packLayout(p), st = foldSteps(L), fs = foldFaces(L).sort((a, b) => st.get(a.id) - st.get(b.id)), nm = foldNames(L);
+  const file = el('input', { type: 'file', accept: '.json,application/json', hidden: true, onchange: async e => { const f = e.target.files[0]; e.target.value = ''; if (f) foldImport(await f.text(), f.name); } });
+  const row = f => { const r = el('div', { class: 'pk-pan' },
+      el('span', { class: 'pk-pan-nom', title: nm.get(f.id) }, nm.get(f.id)),
+      num('Étape', round(st.get(f.id) + 1, 2), v => foldSet('Ordre de pliage', q => { q.seq = { ...(q.seq || {}), [f.id]: Math.max(0, v - 1) }; }), { min: 1, max: 50, step: 1, key: 'pkst' + f.id, title: 'Les pans de la même étape se plient ensemble ; 1,5 commence à mi-chemin de l’étape 1' }),
+      num('Angle', round(p.angles?.[f.id] ?? f.angle, 1), v => foldSet('Angle de pliage', q => { q.angles = { ...(q.angles || {}), [f.id]: clamp(v, -180, 180) }; }), { min: -180, max: 180, unit: '°', key: 'pkan' + f.id, title: 'Négatif : le pan se plie de l’autre côté' }));
+    r.addEventListener('pointerenter', () => { PK.hiFace = f.id; refresh(); }); r.addEventListener('pointerleave', () => { if (PK.hiFace === f.id) { PK.hiFace = null; refresh(); } }); return r; };
+  return pkSec('Pliage',
+    el('p', { class: 'vide' }, 'L’ordre dans lequel les pans se plient quand la boîte se ferme. Survole un pan pour le voir sur le gabarit.'),
+    el('div', { class: 'pk-pans' }, fs.map(row)),
+    el('div', { class: 'grille' }, num('Durée', p.foldDur || 3.2, v => foldSet('Durée du pliage', q => { q.foldDur = clamp(v, .5, 30); }), { min: .5, max: 30, step: .1, unit: ' s', key: 'pkdur' })),
+    el('div', { class: 'rangee' },
+      el('button', { type: 'button', class: 'btn', onclick: () => { PK.open3d = true; PK.fold = 0; packPanel(); packPlay(1); } }, 'Jouer'),
+      el('button', { type: 'button', class: 'btn', disabled: !p.seq && !p.angles && !p.foldDur, onclick: () => foldSet('Pliage par défaut', q => { delete q.seq; delete q.angles; delete q.foldDur; }) }, 'Par défaut')),
+    el('div', { class: 'rangee' },
+      el('button', { type: 'button', class: 'btn', onclick: () => file.click() }, 'Importer une animation de pliage…'), file,
+      el('button', { type: 'button', class: 'btn', onclick: () => foldExport(p) }, 'Exporter')));
 }

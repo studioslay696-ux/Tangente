@@ -151,6 +151,7 @@ function importLottie(j, text, name) {
   importFile = async function (file, mode) {
     if (/\.json$/i.test(file.name) || file.type === 'application/json') {
       let j = null, t = ''; try { t = await file.text(); j = JSON.parse(t); } catch { /* pas du JSON : laissé à l'import habituel */ }
+      if (j?.format === 'tangente-pliage') { if (!curPack()) { toast('Crée d’abord un packaging (mode Packaging) pour lui appliquer cette animation de pliage.'); return; } foldImport(t, file.name); return; }
       if (isLottie(j)) { if (mode === 'open') { toast(`${file.name} est une animation Lottie : utilise Fichier › Importer pour l’ajouter au dessin.`); return; } importLottie(j, t, file.name.replace(/\.json$/i, '')); return; }
     }
     return imp0.apply(this, arguments);
