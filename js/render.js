@@ -95,6 +95,21 @@ function dropLayer(ctx, x, alpha, blend, filter) {
   ctx.drawImage(x.canvas, 0, 0); ctx.restore(); pool.push(x.canvas);
 }
 
+// Aspect sur le bord seulement : l'opacité et la fusion agissent depuis le bord de l'objet jusqu'à n.aspEdge vers l'intérieur,
+// en s'estompant ; le cœur de l'objet reste tel quel. Le bord se trouve en floutant le vide autour de l'objet.
+function drawEdgeAspect(ctx, n, k) {
+  const body = tempLayer(ctx); drawBody(body, n, k); if (n.mask && n.mask.on !== false) maskOut(body, n.mask, k);
+  const W = body.canvas.width, H = body.canvas.height, sc = Math.hypot(...ctx.getTransform().toFloat64Array().slice(0, 2)) || k;
+  const out = tempLayer(ctx); out.setTransform(1, 0, 0, 1, 0, 0); out.fillStyle = '#000'; out.fillRect(0, 0, W, H); out.globalCompositeOperation = 'destination-out'; out.drawImage(body.canvas, 0, 0);
+  const edge = tempLayer(ctx); edge.setTransform(1, 0, 0, 1, 0, 0); edge.filter = `blur(${Math.max(.5, n.aspEdge * sc / 1.8)}px)`;
+  for (let i = 0; i < 3; i++) edge.drawImage(out.canvas, 0, 0); // renforcé : plein sur le bord, presque rien à la largeur choisie
+  edge.filter = 'none';
+  out.globalCompositeOperation = 'copy'; out.drawImage(body.canvas, 0, 0); out.globalCompositeOperation = 'destination-out'; out.drawImage(edge.canvas, 0, 0); // le cœur
+  edge.globalCompositeOperation = 'source-in'; edge.drawImage(body.canvas, 0, 0); // la part du bord, aux couleurs de l'objet
+  // le cœur tel quel, puis le bord avec l'opacité, la fusion et les effets
+  ctx.save(); ctx.setTransform(1, 0, 0, 1, 0, 0); ctx.drawImage(out.canvas, 0, 0); ctx.restore(); pool.push(out.canvas, body.canvas);
+  dropLayer(ctx, edge, n.opacity, n.blend, fxCss(n.fx, k));
+}
 // Retire d'un calque temporaire ce que le masque cache
 function maskOut(x, m, k) {
   const c = canvasOf(m); if (!c) return;
@@ -117,6 +132,7 @@ function drawNode(ctx, n, k) {
     return;
   }
   const gr = typeof grainOn === 'function' && grainOn(n); if (gr) { drawGrain(ctx, n, k, gr); return; } // Fumée / sable : l'objet passe en grains
+  if (n.aspEdge > 0 && !n.aspKeep && (n.opacity < 1 || (n.blend || 'normal') !== 'normal')) { drawEdgeAspect(ctx, n, k); return; }
   const fx = fxCss(n.fx, k), paints = n.fills ? n.fills.filter(isOn).length + n.strokes.filter(isOn).length : n.type === 'pixel' ? 1 : 9;
   if (masked || ((n.opacity < 1 || n.blend !== 'normal' || fx) && (paints > 1 || fx))) {
     const x = tempLayer(ctx); drawBody(x, n, k); if (masked) maskOut(x, n.mask, k); dropLayer(ctx, x, n.opacity, n.blend, fx); return;
