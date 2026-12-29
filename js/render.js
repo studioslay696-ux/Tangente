@@ -98,26 +98,47 @@ function dropLayer(ctx, x, alpha, blend, filter) {
 // Aspect sur le bord seulement : l'opacité et la fusion agissent depuis le bord de l'objet jusqu'à n.aspEdge vers l'intérieur,
 // puis s'estompe vite ; le cœur de l'objet reste tel quel. Le bord se trouve en floutant le vide autour de l'objet, puis par un seuil.
 const edgeOn = n => n.aspEdge > 0 && !n.aspKeep && (n.opacity < 1 || (n.blend || 'normal') !== 'normal');
+const edgeCache = new Map();
+const keyNum = (k, v) => typeof v === 'number' ? Math.round(v * 1e4) / 1e4 : v; // clés de cache : sans les miettes de calcul
 function drawEdgeAspect(ctx, n, k, ready) { // ready : l'objet déjà dessiné dans un calque (sable, etc.)
-  const body = ready || tempLayer(ctx); if (!ready) { drawBody(body, n, k); if (n.mask && n.mask.on !== false) maskOut(body, n.mask, k); }
-  const W = body.canvas.width, H = body.canvas.height, sc = Math.hypot(...ctx.getTransform().toFloat64Array().slice(0, 2)) || k;
-  const out = tempLayer(ctx); out.setTransform(1, 0, 0, 1, 0, 0); out.fillStyle = '#000'; out.fillRect(0, 0, W, H); out.globalCompositeOperation = 'destination-out'; out.drawImage(body.canvas, 0, 0);
-  const sg = Math.max(.5, n.aspEdge * sc / 1.5), edge = tempLayer(ctx); edge.setTransform(1, 0, 0, 1, 0, 0); edge.filter = `blur(${sg}px)`;
-  edge.drawImage(out.canvas, 0, 0); edge.filter = 'none';
-  // seuil : le vide flouté vaut ~0,07 à la largeur choisie et ~0,15 aux 7 dixièmes ; on en fait un bord net, plein jusque-là puis fondu court
-  const T = ctx.getTransform(), q = bounds(n), pad = Math.ceil(sg * 3) + 2;
-  let x0 = 0, y0 = 0, x1 = W, y1 = H;
-  if (q) { const cs = [[q.x, q.y], [q.x + q.w, q.y], [q.x, q.y + q.h], [q.x + q.w, q.y + q.h]].map(([x, y]) => [T.a * x + T.c * y + T.e, T.b * x + T.d * y + T.f]);
-    x0 = clamp(Math.floor(Math.min(...cs.map(p => p[0]))) - pad, 0, W); x1 = clamp(Math.ceil(Math.max(...cs.map(p => p[0]))) + pad, 0, W);
-    y0 = clamp(Math.floor(Math.min(...cs.map(p => p[1]))) - pad, 0, H); y1 = clamp(Math.ceil(Math.max(...cs.map(p => p[1]))) + pad, 0, H); }
-  if (x1 > x0 && y1 > y0) { const im = edge.getImageData(x0, y0, x1 - x0, y1 - y0), D = im.data, lo = .068 * 255, hi = .147 * 255;
+  const T = ctx.getTransform(), W = ctx.canvas.width, H = ctx.canvas.height, sc = Math.hypot(T.a, T.b) || k, sg = Math.max(.5, n.aspEdge * sc / 1.5);
+  // tout se fait dans la zone de l'objet (pas tout l'écran) ; le résultat est gardé, et resservi décalé quand on ne fait que déplacer l'objet
+  const q = bounds(n), fxPad = (n.fx || []).some(f => f.on !== false && (f.type === 'shadow' || f.type === 'blur')) ? 80 * sc : 0, pad = Math.ceil(sg * 3 + fxPad) + 2;
+  const scr = (x, y) => [T.a * x + T.c * y + T.e, T.b * x + T.d * y + T.f];
+  let x0 = 0, y0 = 0, x1 = W, y1 = H, ox = 0, oy = 0, free = false;
+  if (q) { const cs = [[q.x, q.y], [q.x + q.w, q.y], [q.x, q.y + q.h], [q.x + q.w, q.y + q.h]].map(([x, y]) => scr(x, y));
+    const mx = Math.min(...cs.map(p => p[0])), my = Math.min(...cs.map(p => p[1])), ax = Math.floor(mx) - pad, ay = Math.floor(my) - pad; // taille fixe : ne varie pas d'un pixel selon la position
+    const bx = ax + Math.ceil(Math.max(...cs.map(p => p[0])) - mx) + 2 * pad + 1, by = ay + Math.ceil(Math.max(...cs.map(p => p[1])) - my) + 2 * pad + 1;
+    x0 = clamp(ax, 0, W); x1 = clamp(bx, 0, W); y0 = clamp(ay, 0, H); y1 = clamp(by, 0, H);
+    free = x0 === ax && x1 === bx && y0 === ay && y1 === by; // entièrement visible : le rendu ne dépend pas de la position
+    [ox, oy] = scr(q.x, q.y); }
+  const w = x1 - x0, h = y1 - y0; if (w <= 0 || h <= 0) { if (ready) pool.push(ready.canvas); return; }
+  let id = n;
+  if (free) { id = clone(n); transform(id, mTrans(-q.x, -q.y)); }
+  const key = JSON.stringify([id, free ? [T.a, T.b, T.c, T.d, w, h] : [T.a, T.b, T.c, T.d, T.e, T.f, W, H]], keyNum), ck = n.id + '|' + W + 'x' + H; // une entrée par taille de toile : écran, miniatures…
+  let hit = edgeCache.get(ck);
+  if (hit?.key !== key) {
+    const body = ready || tempLayer(ctx); if (!ready) { drawBody(body, n, k); if (n.mask && n.mask.on !== false) maskOut(body, n.mask, k); }
+    const mk = (cw, chh) => { const c = document.createElement('canvas'); c.width = cw; c.height = chh; return c.getContext('2d', { willReadFrequently: true }); };
+    // le flou se calcule en plus petit quand il est large (même résultat, bien plus rapide)
+    const f = Math.max(1, Math.min(8, Math.floor(sg / 3))), sw = Math.max(1, Math.ceil(w / f)), shh = Math.max(1, Math.ceil(h / f));
+    const out = mk(sw, shh); out.fillStyle = '#000'; out.fillRect(0, 0, sw, shh); out.globalCompositeOperation = 'destination-out'; out.drawImage(body.canvas, x0, y0, w, h, 0, 0, w / f, h / f);
+    const m = mk(sw, shh); m.filter = `blur(${sg / f}px)`; m.drawImage(out.canvas, 0, 0); m.filter = 'none';
+    // seuil : le vide flouté vaut ~0,07 à la largeur choisie et ~0,15 aux 7 dixièmes ; on en fait un bord net, plein jusque-là puis fondu court
+    const im = m.getImageData(0, 0, sw, shh), D = im.data, lo = .068 * 255, hi = .147 * 255;
     for (let i = 3; i < D.length; i += 4) { const v = (D[i] - lo) / (hi - lo); D[i] = v <= 0 ? 0 : v >= 1 ? 255 : v * v * (3 - 2 * v) * 255; D[i - 3] = D[i - 2] = D[i - 1] = 0; }
-    edge.putImageData(im, x0, y0); }
-  out.globalCompositeOperation = 'copy'; out.drawImage(body.canvas, 0, 0); out.globalCompositeOperation = 'destination-out'; out.drawImage(edge.canvas, 0, 0); // le cœur
-  edge.globalCompositeOperation = 'source-in'; edge.drawImage(body.canvas, 0, 0); // la part du bord, aux couleurs de l'objet
+    m.putImageData(im, 0, 0);
+    const edge = mk(w, h); edge.imageSmoothingEnabled = true; edge.drawImage(m.canvas, 0, 0, w / f, h / f, 0, 0, w, h);
+    const core = mk(w, h); core.drawImage(body.canvas, -x0, -y0); core.globalCompositeOperation = 'destination-out'; core.drawImage(edge.canvas, 0, 0); // le cœur
+    edge.globalCompositeOperation = 'source-in'; edge.drawImage(body.canvas, -x0, -y0); // la part du bord, aux couleurs de l'objet
+    pool.push(body.canvas); hit = { key, core: core.canvas, edge: edge.canvas, rx: x0 - ox, ry: y0 - oy }; edgeCache.set(ck, hit);
+    if (edgeCache.size > 30) edgeCache.delete(edgeCache.keys().next().value);
+  } else if (ready) pool.push(ready.canvas);
+  const px = free ? Math.round(ox + hit.rx) : x0, py = free ? Math.round(oy + hit.ry) : y0;
   // le cœur tel quel, puis le bord avec l'opacité, la fusion et les effets
-  ctx.save(); ctx.setTransform(1, 0, 0, 1, 0, 0); ctx.drawImage(out.canvas, 0, 0); ctx.restore(); pool.push(out.canvas, body.canvas);
-  dropLayer(ctx, edge, n.opacity, n.blend, fxCss(n.fx, k));
+  ctx.save(); ctx.setTransform(1, 0, 0, 1, 0, 0); ctx.drawImage(hit.core, px, py);
+  ctx.globalAlpha *= n.opacity; ctx.globalCompositeOperation = gco(n.blend); const fx = fxCss(n.fx, k); if (fx) ctx.filter = fx;
+  ctx.drawImage(hit.edge, px, py); ctx.restore();
 }
 // Retire d'un calque temporaire ce que le masque cache
 function maskOut(x, m, k) {

@@ -306,14 +306,15 @@ const roundPoly = f => { const r = Math.min(f.radius, f.w / 2, f.h / 2), o = [];
   return o; };
 
 // La texture : le design du plan de travail, sans le gabarit, en mm du gabarit
+const packTexKey = () => hist.cur + '|' + JSON.stringify(doc.pack) + '|' + (packBoard()?.bg || '');
 function packTexture(L) {
-  const b = packBoard(), key = hist.cur + '|' + JSON.stringify(doc.pack) + '|' + (b?.bg || '');
+  const b = packBoard(), key = packTexKey();
   if (PK.tex && PK.texKey === key) return PK.tex;
-  const s = Math.min(8, 3000 / Math.max(L.w, L.h)), c = PK.tex?.c || document.createElement('canvas'); c.width = Math.ceil(L.w * s); c.height = Math.ceil(L.h * s);
+  const s = Math.min(6, 1800 / Math.max(L.w, L.h)), c = PK.tex?.c || document.createElement('canvas'); c.width = Math.ceil(L.w * s); c.height = Math.ceil(L.h * s); // assez fin pour l'aperçu, sans ralentir
   const x = c.getContext('2d'); x.setTransform(1, 0, 0, 1, 0, 0); x.clearRect(0, 0, c.width, c.height);
   const o = packOrigin(), k = s / PMM;
   if (b.bg && col(b.bg).toUpperCase() !== '#FFFFFF') { x.fillStyle = col(b.bg); x.fillRect(0, 0, c.width, c.height); }
-  drawDoc(x, [k, 0, 0, k, -o.x * k, -o.y * k], { bg: false, nodes: doc.nodes.filter(n => !isGabarit(n)) });
+  drawDoc(x, [k, 0, 0, k, -o.x * k, -o.y * k], { bg: false, nodes: designNodes() }); // seulement ce qui est sur le plan du packaging
   PK.tex = { c, s }; PK.texKey = key; return PK.tex;
 }
 const PAPER = { mat: '#F4F2EC', brillant: '#F7F6F2', kraft: '#B9905F', blanc: '#FAFAF7' };
@@ -379,7 +380,11 @@ function packTick() { // l'aperçu suit le document
   cancelAnimationFrame(pkRaf); if (!PK.on) return;
   pkRaf = requestAnimationFrame(() => { setTimeout(packTick, 120); try { if (doc && pkCanvas && PK.open3d && doc.pack) { const r = pkCanvas.getBoundingClientRect(), d = devicePixelRatio || 1, w = Math.round(r.width * d), h = Math.round(r.height * d);
     const key = [w, h, hist.cur, PK.yaw, PK.pitch, PK.zoom, PK.fold, PK.finish, JSON.stringify(doc.pack), packBoard()?.bg].join();
-    if (w && h && key !== pkCanvas.dataset.k) { pkCanvas.width = w; pkCanvas.height = h; pkCanvas.dataset.k = key; render3D(pkCanvas); } } } catch (e) { console.warn('Aperçu 3D', e); } });
+    // le document a changé : on attend qu'il se stabilise un instant (frappe, glissé) avant de refaire la texture ; tourner la vue reste immédiat
+    const docKey = [hist.cur, JSON.stringify(doc.pack), packBoard()?.bg].join(), now = performance.now();
+    if (docKey !== PK.docKey) { PK.docKey = docKey; PK.docT = now; }
+    const settled = now - PK.docT > 250 || !PK.tex;
+    if (w && h && key !== pkCanvas.dataset.k && (settled || PK.texKey === packTexKey())) { pkCanvas.width = w; pkCanvas.height = h; pkCanvas.dataset.k = key; render3D(pkCanvas); } } } catch (e) { console.warn('Aperçu 3D', e); } });
 }
 const pkSec = (title, ...c) => el('section', { class: 'pk-sec' }, el('h3', {}, title), ...c);
 function packPanel() {

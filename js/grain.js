@@ -23,7 +23,10 @@ function grainImage(n, f, k) {
   const pad = Math.ceil(f.force * 1.6 + 4 + Math.max(0, ...leaves([n]).flatMap(q => (q.strokes || []).map(s => strokeMax(s) * 2)))), b0 = bounds(n); if (!b0) return null;
   const b = { x: Math.floor(b0.x - pad), y: Math.floor(b0.y - pad), w: Math.ceil(b0.w + 2 * pad), h: Math.ceil(b0.h + 2 * pad) };
   let r = 2 ** Math.ceil(Math.log2(Math.max(k, .05))); r = Math.min(r, 3200 / Math.max(b.w, b.h), 8); // au moins la finesse de l'écran
-  const key = JSON.stringify([n, r, grainLive.id === n.id ? grainLive.t : 0]), hit = grainCache.get(n.id); if (hit?.key === key) return hit;
+  // la clé ne dépend pas de la position : un objet qu'on fait glisser réutilise son image, simplement décalée (pas de recalcul à chaque image)
+  const at0 = clone(n); transform(at0, mTrans(-b0.x, -b0.y));
+  const key = JSON.stringify([at0, r, grainLive.id === n.id ? grainLive.t : 0], keyNum), hit = grainCache.get(n.id + '|' + r); // une image par finesse : les miniatures n'effacent pas celle de l'écran
+  if (hit?.key === key) return { ...hit, b: { x: b0.x + hit.rel.x, y: b0.y + hit.rel.y, w: hit.b.w, h: hit.b.h } };
   const W = Math.max(1, Math.round(b.w * r)), H = Math.max(1, Math.round(b.h * r)), src = document.createElement('canvas'); src.width = W; src.height = H;
   const keep = { fx: n.fx, opacity: n.opacity, blend: n.blend, mask: n.mask };
   try { n.fx = []; n.opacity = 1; n.blend = 'normal'; n.mask = null; drawDoc(src.getContext('2d'), [r, 0, 0, r, -b.x * r, -b.y * r], { bg: false, nodes: [n] }); } finally { Object.assign(n, keep); if (!keep.mask) delete n.mask; }
@@ -60,7 +63,7 @@ function grainImage(n, f, k) {
   }
   const c = document.createElement('canvas'); c.width = W; c.height = H; c.getContext('2d').putImageData(out, 0, 0);
   const z = document.createElement('canvas'); z.width = W; z.height = H; z.getContext('2d').putImageData(zone, 0, 0); // là où l'effet agit
-  const res = { key, c, z, b }; grainCache.set(n.id, res); return res;
+  const res = { key, c, z, b, rel: { x: b.x - b0.x, y: b.y - b0.y } }; grainCache.set(n.id + '|' + r, res); if (grainCache.size > 30) grainCache.delete(grainCache.keys().next().value); return res;
 }
 // Dessin d'un objet qui a l'effet (appelé par drawNode)
 function drawGrain(ctx, n, k, f) {
