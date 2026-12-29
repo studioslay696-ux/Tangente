@@ -725,6 +725,34 @@ function drawPackTags(ctx) {
   }
   ctx.restore();
 }
+// Cotes de l'objet tracé ou sélectionné, en mm réels : sa taille (et sa part de la face), et ses distances aux bords de la face.
+// Une distance plus petite que la zone de sécurité passe en rouge.
+function drawPackDims(ctx) {
+  if (!PK.on || pkDrag || !doc?.nodes) return;
+  const ns = selected().filter(n => !isGabarit(n)); if (!ns.length) return; const q = unionBox(ns.map(bounds).filter(Boolean)); if (!q || (q.w < .01 && q.h < .01)) return;
+  const cx = q.x + q.w / 2, cy = q.y + q.h / 2, p = packs().find(z => { const r = packRect(z); return cx >= r.x && cx <= r.x + r.w && cy >= r.y && cy <= r.y + r.h; }); if (!p) return;
+  const L = packLayout(p), fs = absFaces(L, packOrigin(p)), f = faceAt(fs, cx, cy), safe = p.safe * PMM, BL = '#3A57C8', RED = '#D7263D';
+  const mm = v => fr(v / PMM) + ' mm', a = toScr(q), b = toScr({ x: q.x + q.w, y: q.y + q.h });
+  ctx.save(); ctx.font = '600 11px "Plex Cond", sans-serif'; ctx.textBaseline = 'middle'; ctx.textAlign = 'center'; ctx.lineWidth = 1;
+  const tag = (t, x, y, c) => { const w = ctx.measureText(t).width + 10; ctx.fillStyle = '#FFFFFF'; ctx.strokeStyle = c; ctx.beginPath(); ctx.roundRect(Math.round(x - w / 2) + .5, Math.round(y - 9) + .5, w, 18, 4); ctx.fill(); ctx.stroke(); ctx.fillStyle = c; ctx.fillText(t, x, y + 1); };
+  const cote = (x0, y0, x1, y1, t, c, dash) => { // ligne de cote avec ses deux traits d'arrêt
+    ctx.strokeStyle = c; ctx.setLineDash(dash ? [3, 3] : []); ctx.beginPath(); ctx.moveTo(x0, y0); ctx.lineTo(x1, y1); ctx.stroke(); ctx.setLineDash([]);
+    const vx = y1 - y0, vy = x0 - x1, k = 4 / (Math.hypot(vx, vy) || 1); ctx.beginPath(); for (const [x, y] of [[x0, y0], [x1, y1]]) { ctx.moveTo(x - vx * k, y - vy * k); ctx.lineTo(x + vx * k, y + vy * k); } ctx.stroke();
+    tag(t, (x0 + x1) / 2, (y0 + y1) / 2, c); };
+  // taille, avec la part de la face
+  const pc = (v, w) => f ? ` · ${Math.round(v / w * 100)} %` : '';
+  cote(Math.round(a.x) + .5, Math.round(a.y) - 14.5, Math.round(b.x) + .5, Math.round(a.y) - 14.5, mm(q.w) + pc(q.w, f?.Wd), BL);
+  cote(Math.round(b.x) + 14.5, Math.round(a.y) + .5, Math.round(b.x) + 14.5, Math.round(b.y) + .5, mm(q.h) + pc(q.h, f?.Hd), BL);
+  // distances aux bords de la face
+  if (f) {
+    const F0 = toScr({ x: f.X, y: f.Y }), F1 = toScr({ x: f.X + f.Wd, y: f.Y + f.Hd }), my = Math.round(a.y + Math.min(18, (b.y - a.y) / 4)) + .5, mx = Math.round(a.x + Math.min(18, (b.x - a.x) / 4)) + .5; // décalées vers le coin : pas sous les cotes de taille
+    const gaps = [[q.x - f.X, () => [F0.x, my, a.x, my]], [f.X + f.Wd - (q.x + q.w), () => [b.x, my, F1.x, my]], [q.y - f.Y, () => [mx, F0.y, mx, a.y]], [f.Y + f.Hd - (q.y + q.h), () => [mx, b.y, mx, F1.y]]];
+    for (const [d, seg] of gaps) { if (d <= .05) { if (d < -.05) { const [x0, y0, x1, y1] = seg(); tag('dépasse ' + mm(-d), (x0 + x1) / 2, (y0 + y1) / 2, RED); } continue; }
+      const [x0, y0, x1, y1] = seg(); if (Math.hypot(x1 - x0, y1 - y0) < 12) continue; cote(x0, y0, x1, y1, mm(d), d < safe - .01 ? RED : BL, true); }
+    ctx.textAlign = 'left'; ctx.fillStyle = BL; ctx.fillText(`${f.name} : ${fr(f.w)} × ${fr(f.h)} mm`, Math.round(F0.x) + 4, Math.round(F0.y) - 8);
+  }
+  ctx.restore();
+}
 dessus.addEventListener('pointerdown', e => {
   if (!PK.on || e.button !== 0) return; const s = localPt(e), t = pkTags.find(r => s.x >= r.x && s.x <= r.x + r.w && s.y >= r.y && s.y <= r.y + r.h); if (!t) return;
   e.stopImmediatePropagation(); e.preventDefault(); dessus.setPointerCapture(e.pointerId);
@@ -754,7 +782,7 @@ dessus.addEventListener('pointercancel', pkDrop, true);
   const gf0 = gridFramesOf;
   gridFramesOf = b => { const ps = b.pack && doc?.nodes ? packs().filter(p => p.board === b.id) : []; if (!ps.length) return gf0(b);
     return ps.map(p => { const L = packLayout(p), o = packOrigin(p); return { R: packRect(p, L), ax: o.x, ay: o.y, boxes: absFaces(L, o).filter(f => f.design).map(f => ({ x: f.X, y: f.Y, w: f.Wd, h: f.Hd })) }; }); };
-  const dO = drawOverlay; drawOverlay = function (ctx) { dO.apply(this, arguments); drawPackTags(ctx); };
+  const dO = drawOverlay; drawOverlay = function (ctx) { dO.apply(this, arguments); drawPackTags(ctx); drawPackDims(ctx); };
 }
 
 // ---------- Branchement ----------
