@@ -175,13 +175,16 @@ function drawEdgeAspect(ctx, n, k, ready) { // ready : l'objet déjà dessiné d
     const edge = mk(w, h); edge.imageSmoothingEnabled = true; edge.drawImage(m.canvas, 0, 0, w / f, h / f, 0, 0, w, h);
     let src = body.canvas, sx = -x0, sy = -y0;
     if (prog) { const b2 = mk(w, h); b2.drawImage(body.canvas, -x0, -y0); edgeStyle(b2, prog, n, [T.a, T.b, T.c, T.d, T.e - x0, T.f - y0]); src = b2.canvas; sx = sy = 0; }
+    // fusion normale : une seule image, alpha × (1 − bord × (1 − opacité)). Deux morceaux superposés laissaient une bande claire là où ils se raccordent
+    let one = null; if ((n.blend || 'normal') === 'normal') { one = mk(w, h); one.drawImage(src, sx, sy); if (n.opacity < 1) { one.globalAlpha = 1 - n.opacity; one.globalCompositeOperation = 'destination-out'; one.drawImage(edge.canvas, 0, 0); } }
     const core = mk(w, h); core.drawImage(src, sx, sy); core.globalCompositeOperation = 'destination-out'; core.drawImage(edge.canvas, 0, 0); // le cœur
     edge.globalCompositeOperation = 'source-in'; edge.drawImage(src, sx, sy); // la part du bord, aux couleurs de l'objet
-    pool.push(body.canvas); hit = { key, core: core.canvas, edge: edge.canvas, rx: x0 - ox, ry: y0 - oy }; edgeCache.set(ck, hit);
+    pool.push(body.canvas); hit = { key, one: one?.canvas, core: core.canvas, edge: edge.canvas, rx: x0 - ox, ry: y0 - oy }; edgeCache.set(ck, hit);
     if (edgeCache.size > 30) edgeCache.delete(edgeCache.keys().next().value);
   } else if (ready) pool.push(ready.canvas);
   const px = free ? Math.round(ox + hit.rx) : x0, py = free ? Math.round(oy + hit.ry) : y0;
   // le cœur tel quel, puis le bord avec l'opacité, la fusion et les effets
+  if (hit.one) { ctx.save(); ctx.setTransform(1, 0, 0, 1, 0, 0); const fx = fxCss(n.fx, k); if (fx) ctx.filter = fx; ctx.drawImage(hit.one, px, py); ctx.restore(); return; }
   ctx.save(); ctx.setTransform(1, 0, 0, 1, 0, 0); ctx.drawImage(hit.core, px, py);
   ctx.globalAlpha *= n.opacity; ctx.globalCompositeOperation = gco(n.blend); const fx = fxCss(n.fx, k); if (fx) ctx.filter = fx;
   ctx.drawImage(hit.edge, px, py); ctx.restore();
