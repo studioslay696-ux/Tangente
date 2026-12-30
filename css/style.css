@@ -451,3 +451,7 @@ body:not(.mode-pack) #pack, body:not(.mode-pack) .pk-vue { display: none; }
 .pk-pan { display: grid; grid-template-columns: 1fr 84px 84px; gap: 6px; align-items: center; padding: 2px 4px; border-radius: 6px; }
 .pk-pan:hover { background: rgba(58, 87, 200, .08); }
 .pk-pan-nom { font-size: 12px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.harmonie { display: flex; flex-direction: column; gap: 6px; }
+.harmonie select { flex: 1; min-width: 0; }
+.harm-base { width: 26px; height: 26px; border-radius: 6px; box-shadow: inset 0 0 0 1px rgba(0,0,0,.15); margin-right: 4px; }
+.harmonie .harm-c { width: 26px; height: 26px; }

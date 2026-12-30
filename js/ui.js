@@ -124,6 +124,30 @@ function deleteSwatch(id) {
   fix(allLists(doc)); fix(doc.boards); if (doc.edit) fix(doc.edit.boards); [S.fill, S.stroke, S.brush].forEach(fix);
   doc.swatches = doc.swatches.filter(q => q.id !== s.id); commit('Supprimer une nuance'); toast(`Nuance « ${s.name} » supprimée, les objets gardent sa couleur`);
 }
+// ---------- Couleurs harmonieuses ----------
+// Cercle « Peinture » (rouge, jaune, bleu : rouge ↔ vert, bleu ↔ orange, jaune ↔ violet, comme sur le cercle des peintres)
+// ou « Écran » (teintes perceptives OKLCH : la même clarté, la teinte tournée).
+const HARM_RULES = { comp: ['Complémentaire', [180]], voisines: ['Complémentaires voisines', [150, 210]], triade: ['Triade', [120, 240]], tetrade: ['Carré', [90, 180, 270]], analogue: ['Analogues', [-30, 30]] };
+const RYB = [[0, 0], [60, 30], [120, 60], [180, 120], [240, 240], [300, 280], [360, 360]]; // [angle peinture, teinte écran]
+const rybMap = (h, from, to) => { h = (h % 360 + 360) % 360; for (let i = 1; i < RYB.length; i++) { const a = RYB[i - 1], b = RYB[i]; if (h <= b[from]) return a[to] + (h - a[from]) / ((b[from] - a[from]) || 1) * (b[to] - a[to]); } return h; };
+let harmRule = 'comp', harmWheel = 'peinture';
+function harmCols(hex, rule = harmRule, wheel = harmWheel) {
+  const turns = HARM_RULES[rule][1];
+  if (wheel === 'ecran') { const [L, C, H] = okLch(hex); return turns.map(t => fromLch([L, C, (H + t + 360) % 360])); }
+  const [h, sat, v] = hsv(hex), r = rybMap(h, 1, 0); return turns.map(t => unhsv([rybMap(r + t, 0, 1) % 360, sat, v]));
+}
+function harmBloc(hex, use) {
+  const grey = hsv(hex)[1] < .04, cols = grey ? [] : harmCols(hex);
+  const add = () => { cols.forEach(h => doc.swatches.push({ id: uid(), name: h, c: h })); commit('Ajouter les couleurs harmonieuses'); toast(`${cols.length} nuance${cols.length > 1 ? 's' : ''} ajoutée${cols.length > 1 ? 's' : ''}`); };
+  return el('div', { class: 'harmonie' },
+    el('div', { class: 'rangee', style: 'flex-wrap:nowrap;gap:6px;align-items:center' },
+      el('select', { 'aria-label': 'Règle d’harmonie', onchange: e => { harmRule = e.target.value; use(null); } }, Object.entries(HARM_RULES).map(([k, [l]]) => { const o = new Option(l, k); o.selected = k === harmRule; return o; })),
+      el('div', { class: 'seg', role: 'group', 'aria-label': 'Cercle chromatique' }, [['peinture', 'Peinture', 'Cercle des peintres : rouge ↔ vert, bleu ↔ orange, jaune ↔ violet'], ['ecran', 'Écran', 'Cercle des écrans (OKLCH) : même clarté perçue, teinte opposée']].map(([k, l, t]) => el('button', { type: 'button', title: t, 'aria-pressed': String(harmWheel === k), onclick: () => { harmWheel = k; use(null); } }, l)))),
+    grey ? el('p', { class: 'vide' }, 'Un gris n’a pas de teinte : choisis une couleur pour voir ses harmonies.')
+      : el('div', { class: 'rangee', style: 'gap:5px;align-items:center' }, el('span', { class: 'harm-base', style: `background:${hex}`, title: `${hex} : la couleur choisie` }),
+        ...cols.map(h => { const b = chip({ type: 'solid', color: h, opacity: 1 }, `${h} : clic pour l’appliquer`, () => use(h)); b.classList.add('harm-c'); return b; }),
+        ib('plus', 'Ajouter ces couleurs aux nuances globales', add)));
+}
 function openPicker(anchor, { list, grad = false, prop = 'color', done, none }) {
   closePops(); const box = el('div', { class: 'pop couleur', role: 'dialog', 'aria-label': 'Couleur' }); let si = 0, H = null;
   const apply = (fn, l = 'Couleur') => { list().forEach(fn); done(l); };
@@ -159,6 +183,7 @@ function openPicker(anchor, { list, grad = false, prop = 'color', done, none }) 
     kids2.push(sv, hue, el('div', { class: 'rangee', style: 'flex-wrap:nowrap;gap:6px' }, el('div', { class: 'champ', style: 'flex:1' }, el('span', { style: 'cursor:default' }, 'Hex'), hx),
       'EyeDropper' in window && ib('picker', 'Prélever une couleur à l’écran', async () => { try { const r = await new EyeDropper().open(); setC(r.sRGBHex.toUpperCase()); draw(); } catch { /* annulé */ } }),
       none && el('button', { class: 'btn', type: 'button', onclick: () => { none(); closePops(); } }, 'Aucun')), cmykRow(hex, h => { setC(h); draw(); }));
+    kids2.push(el('div', {}, el('span', { class: 'vide', style: 'display:block;margin-bottom:5px' }, 'Couleurs harmonieuses'), harmBloc(hex, h => { if (h) setC(h); draw(); })));
     kids2.push(el('div', {}, el('div', { style: 'display:flex;justify-content:space-between;align-items:center;margin-bottom:5px' }, el('span', { class: 'vide' }, sw ? `Nuance « ${sw.name} » : modifiée partout` : 'Nuances globales'),
       sw ? el('span', { class: 'rangee', style: 'gap:4px' }, el('button', { class: 'btn', type: 'button', onclick: () => { setC(hex, true); draw(); } }, 'Détacher'), ib('trash', `Supprimer la nuance « ${sw.name} »`, () => { deleteSwatch(sw.id); draw(); })) : ib('plus', 'Créer une nuance globale avec cette couleur', () => { const id = uid(); doc.swatches.push({ id, name: hex, c: hex }); setC('@' + id, true); draw(); })),
       el('div', { class: 'nuances' }, doc.swatches.map(s => { const b = chip({ type: 'solid', color: s.c, opacity: 1 }, s.name, () => { setC('@' + s.id, true); H = null; draw(); }); b.setAttribute('aria-pressed', String(sw === s)); b.title = `${s.name} (Suppr ou la croix : supprimer)`; b.addEventListener('contextmenu', e => { e.preventDefault(); deleteSwatch(s.id); draw(); }); b.addEventListener('keydown', e => { if (e.key === 'Delete' || e.key === 'Backspace') { e.preventDefault(); e.stopPropagation(); deleteSwatch(s.id); draw(); } });
