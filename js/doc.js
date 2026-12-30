@@ -106,6 +106,21 @@ function bounds(n) {
 // Applique une transformation à un objet. L'épaisseur des contours ne change pas.
 function transform(n, T) {
   const after = keepPattern(n, T); moveNode(n, T); after?.(); if (T[0] * T[3] - T[1] * T[2] < 0) swapSides(n); // un miroir échange les deux côtés du contour
+  if (n.code?.type === 'ean13' && n.children) eanKeepDigits(n);
+}
+// Les chiffres d'un code-barres ne se déforment pas : ils suivent la largeur des barres (pas leur hauteur)
+// et restent collés sous les barres, au même endroit.
+function eanKeepDigits(g) {
+  g.children.forEach(t => {
+    if (t.type !== 'text' || t.name !== 'Chiffres') return;
+    const m = t.m, sx = Math.hypot(m[0], m[1]); if (!sx) return;
+    const c = m[0] / sx, s = m[1] / sx, f = m[0] * m[3] - m[1] * m[2] < 0 ? -1 : 1, L = [sx * c, sx * s, -sx * s * f, sx * c * f];
+    const off = -t.size * .95, Q = app(m, { x: 0, y: off }); // le haut des chiffres, au ras du bas des barres
+    t.m = [L[0], L[1], L[2], L[3], Q.x - L[2] * off, Q.y - L[3] * off];
+  });
+  const bg = g.children.find(q => q.name === 'Marge blanche' && q.type === 'shape'); if (!bg) return; // la marge blanche descend jusque sous les chiffres
+  const Mi = inv(bg.m), lo = Math.max(...g.children.filter(q => q.type === 'text' && q.name === 'Chiffres').map(t => app(Mi, app(t.m, { x: 0, y: t.size * .35 })).y));
+  if (lo > bg.h) bg.h = lo;
 }
 function moveNode(n, T) {
   if (n.mask && !n.onPath) n.mask.m = mul(T, n.mask.m); // le masque suit son objet
