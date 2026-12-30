@@ -204,7 +204,7 @@ const faceAt = (fs, x, y) => fs.filter(f => f.design || f.glue).find(f => x >= f
 const designNodes = (p = curPack()) => { if (!p) return []; const r = packRect(p); return doc.nodes.filter(n => !isGabarit(n) && !n.hidden && (() => { const q = bounds(n); if (!q) return false; const cx = q.x + q.w / 2, cy = q.y + q.h / 2; return cx >= r.x && cx <= r.x + r.w && cy >= r.y && cy <= r.y + r.h; })()); };
 
 // Pose ou recalcule le packaging. Le design déjà posé suit sa face (même position relative).
-function packApply(next, label) {
+function packApply(next, label, noCommit) {
   const err = packError(next.model, next.d); if (err) { toast(err); return false; }
   const prev = next.id && packs().find(q => q.id === next.id), old = prev && packLayout(prev), oldF = old && absFaces(old, packOrigin(prev));
   const keepNodes = prev ? designNodes(prev) : [], g0 = prev && gabOf(prev);
@@ -223,7 +223,7 @@ function packApply(next, label) {
     const nx = g.X + (cx - f.X) / f.Wd * g.Wd, ny = g.Y + (cy - f.Y) / f.Hd * g.Hd; transform(n, mTrans(nx - cx, ny - cy));
   });
   const g = buildGabarit(next, L, o); g.packId = next.id; const gi = g0 ? doc.nodes.indexOf(g0) : -1; if (gi >= 0) doc.nodes[gi] = g; else doc.nodes.push(g);
-  commit(label || 'Packaging'); PK.tex = null; return true;
+  if (!noCommit) commit(label || 'Packaging'); PK.tex = null; return true;
 }
 
 // ---------- Codes ----------
@@ -773,7 +773,43 @@ function listSec(p) {
         el('button', { type: 'button', class: 'pk-nom', 'aria-pressed': String(q === p), title: 'Travailler sur ce packaging', onclick: () => { packUse(q.id, true); fitBox(packRect(q), 60); } },
           el('strong', {}, packName(q)), el('span', {}, `${fr(L.w)} × ${fr(L.h)} mm`)),
         ib('trash', `Supprimer « ${packName(q)} »`, () => packDelete(q))); })),
+    el('div', { class: 'rangee' },
+      el('button', { type: 'button', class: 'btn', title: 'Un nouveau packaging identique, avec une copie de son dessin, posé à côté', onclick: () => packDuplicate(p) }, 'Dupliquer'),
+      l.length > 1 && el('button', { type: 'button', class: 'btn', title: 'Copier le dessin de ce packaging sur un autre', onclick: ev => { const a = ev.currentTarget, d = el('div', { class: 'pop menu', role: 'menu' },
+        el('p', { class: 'vide', style: 'margin:4px 8px 6px' }, `Copier le dessin de « ${packName(p)} » vers :`),
+        l.filter(q => q !== p).map(q => el('button', { type: 'button', role: 'menuitem', onclick: () => { closePops(); packCopyTo(p, q); } }, packName(q), el('kbd', {}, samePackShape(p, q) ? 'à l’identique' : 'autre taille : à replacer'))));
+        closePops(); document.body.append(d); placePop(d, a.getBoundingClientRect()); d.querySelector('button').focus(); } }, 'Copier le design vers…')),
     el('p', { class: 'vide' }, 'Glisse l’étiquette au-dessus d’un gabarit pour le déplacer avec son dessin. Sélectionner un objet d’un packaging le rend actif.'));
+}
+// ---------- Copier un dessin d'un packaging à un autre ----------
+// Même gabarit (modèle et cotes) : copie à l'identique. Sinon chaque objet va sur la face du même nom, à la même place relative, sans changer de taille : à replacer.
+const samePackShape = (a, b) => JSON.stringify([a.model, a.d, a.custom?.id ?? null]) === JSON.stringify([b.model, b.d, b.custom?.id ?? null]);
+function packCopyDesign(src, dst) {
+  const exact = samePackShape(src, dst), Ls = packLayout(src), Ld = packLayout(dst), os = packOrigin(src), od = packOrigin(dst), fs = absFaces(Ls, os), fd = absFaces(Ld, od), jm = new Map(), out = [];
+  for (const n of designNodes(src)) {
+    const c = freshIds(clone(n), jm);
+    if (exact) transform(c, mTrans(od.x - os.x, od.y - os.y));
+    else if (c.packFond) { const sub = fondSubs(c.packFond, dst, Ld, od); if (!sub) continue; c.subs = sub; } // un fond se refait à la forme du nouveau gabarit
+    else { const q = bounds(c), cx = q.x + q.w / 2, cy = q.y + q.h / 2, f = faceAt(fs, cx, cy), g = f && (fd.find(z => z.id === f.id) || fd.find(z => z.design));
+      if (g) transform(c, mTrans(g.X + (cx - f.X) / f.Wd * g.Wd - cx, g.Y + (cy - f.Y) / f.Hd * g.Hd - cy)); else transform(c, mTrans(od.x - os.x, od.y - os.y)); }
+    out.push(c);
+  }
+  const gi = doc.nodes.indexOf(gabOf(dst)); doc.nodes.splice(gi >= 0 ? gi : doc.nodes.length, 0, ...out); // sous les traits du gabarit
+  PK.tex = null; return { out, exact };
+}
+function packCopyTo(src, dst) {
+  if (!designNodes(src).length) { toast(`« ${packName(src)} » n’a pas encore de dessin à copier.`); return; }
+  const had = designNodes(dst);
+  if (had.length && confirm(`« ${packName(dst)} » a déjà un dessin (${had.length} objet${had.length > 1 ? 's' : ''}).\n\nOK : le remplacer.\nAnnuler : ajouter la copie par-dessus.`)) { const gone = new Set(had.map(n => n.id)); doc.nodes = doc.nodes.filter(n => !gone.has(n.id)); }
+  const { out, exact } = packCopyDesign(src, dst); doc.packOn = dst.id; S.sel = new Set(out.map(n => n.id)); commit('Copier le design du packaging');
+  fitBox(packRect(dst), 60); packPanel(); refresh({ ui: true });
+  toast(exact ? `Dessin copié à l’identique sur « ${packName(dst)} ».` : `Dessin collé sur « ${packName(dst)} » : chaque objet est sur la même face, à la même place relative. Il est sélectionné, replace-le à ta convenance.`);
+}
+function packDuplicate(p) {
+  const n = clone(p); delete n.id; delete n.x; delete n.y; n.board = p.board;
+  if (!packApply(n, '', true)) return; const q = packs().find(z => z.id === doc.packOn);
+  packCopyDesign(p, q); S.sel = new Set(); commit('Dupliquer le packaging'); fitBox(packRect(q), 60); packPanel(); refresh({ ui: true });
+  toast(`« ${packName(q)} » créé à côté, avec une copie du dessin.`);
 }
 // Étiquettes au-dessus des gabarits (mode Packaging) : on les glisse pour déplacer un packaging entier
 let pkTags = [], pkDrag = null;
