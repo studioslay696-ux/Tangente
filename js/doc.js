@@ -166,8 +166,22 @@ function cleanSpans(n) { const r = n.text.length ? textRuns(n).filter(q => q.st 
 // n.block = 'track' : chaque ligne garde son corps, l'espacement de ses lettres s'ouvre ou se resserre pour remplir la largeur.
 // n.block = 'size' (ou true, anciens documents) : chaque ligne prend le corps qui l'amène à la largeur, comme sur les affiches.
 // Les réglages calculés passent par les morceaux de style de chaque ligne (corps, approche).
+// Justifier (comme un traitement de texte) : dans le cadre du texte, chaque ligne s'étire jusqu'aux deux bords
+// en élargissant seulement les espaces entre les mots ; la dernière ligne d'un paragraphe reste alignée à gauche.
+function justifyLines(n, L) {
+  const W = n.bw;
+  return L.map(l => {
+    const tl = l.t.replace(/ +$/, ''), G = (tl.match(/ +/g) || []).reduce((a, q) => a + q.length, 0); if (l.end || !G) return l;
+    const vis = segs => { let w = 0, last = null; for (const sg of segs) { const st = styleOf(n, sg.st); setFont(mctx, st); w = sg.x + mctx.measureText(sg.t).width; last = { sg, st }; }
+      if (last) { setFont(mctx, last.st); const sp = last.sg.t.match(/ +$/)?.[0]; if (sp) w -= mctx.measureText(sp).width; } return w; };
+    let ws = (W - vis(l.segs)) / G, segs = l.segs;
+    for (let pass = 0; pass < 2; pass++) { let x = 0; segs = l.segs.map(sg => { const st = styleOf(n, sg.st), s2 = { ...(sg.st || {}), ws: (st.ws || 0) + ws / st.size * 1000 }; setFont(mctx, styleOf(n, s2)); const o = { t: sg.t, x, st: s2 }; x += mctx.measureText(sg.t).width; return o; }); ws += (W - vis(segs)) / G; }
+    return { ...l, segs, w: W };
+  });
+}
 const BLOCKW = new Map();
 function textLines(n) {
+  if (n.align === 'justify' && !n.onPath && n.bw) return justifyLines(n, textLines0(n));
   if (!n.block || n.onPath) return textLines0(n);
   const mode = n.block === 'track' ? 'track' : 'size', g = new Intl.Segmenter('fr', { granularity: 'grapheme' });
   // écarter les lettres : on va à la ligne (lignes équilibrées dans chaque paragraphe) pour que les lettres s'écartent le moins possible
@@ -220,16 +234,16 @@ function blockLayout(n) {
 function textLines0(n) {
   if (!n.spans?.length) { // texte d'un seul style (le cas courant)
     setFont(mctx, n);
-    const out = [];
+    const out = [], ends = new Set();
     for (const raw of dispText(n).split('\n')) {
-      if (!n.bw) { out.push(raw); continue; }
+      if (!n.bw) { out.push(raw); ends.add(out.length - 1); continue; }
       let line = '';
-      for (const word of raw.split(/(?<= )/)) {
+      for (const word of raw.split(/(?<= )(?![%:;!?»)\]])/)) { // pas de retour à la ligne avant « % », « : », « ) »…
         if (line && mctx.measureText((line + word).trimEnd()).width > n.bw) { out.push(line.trimEnd()); line = word; } else line += word;
       }
-      out.push(line);
+      out.push(line); ends.add(out.length - 1);
     }
-    return out.map((t, i) => { const w = mctx.measureText(t).width; return { t, w, y: i * n.lh * n.size, top: n.size, segs: [{ t, x: 0, st: null }] }; });
+    return out.map((t, i) => { const w = mctx.measureText(t).width; return { t, w, y: i * n.lh * n.size, top: n.size, segs: [{ t, x: 0, st: null }], end: ends.has(i) }; });
   }
   const runs = textRuns(n), T = dispText(n);
   const width = (a, b) => { let w = 0; for (const r of runs) { const x = Math.max(a, r.a), y = Math.min(b, r.b); if (x < y) { setFont(mctx, styleOf(n, r.st)); w += mctx.measureText(T.slice(x, y)).width; } } return w; };
@@ -237,21 +251,21 @@ function textLines0(n) {
   const L = []; let p = 0;
   for (const raw of T.split('\n')) {
     const a0 = p, b0 = p + raw.length; p = b0 + 1;
-    if (!n.bw) { L.push([a0, b0]); continue; }
-    const words = []; const re = / *[^ ]+ */g; let m; while ((m = re.exec(raw))) words.push([a0 + m.index, a0 + m.index + m[0].length]);
-    if (!words.length) { L.push([a0, b0]); continue; }
+    if (!n.bw) { L.push([a0, b0, 1]); continue; }
+    const words = []; const re = / *[^ ]+(?: +[%:;!?»)\]][^ ]*)* */g; let m; while ((m = re.exec(raw))) words.push([a0 + m.index, a0 + m.index + m[0].length]);
+    if (!words.length) { L.push([a0, b0, 1]); continue; }
     let cur = a0, end = words[0][1];
     for (const [wa, wb] of words.slice(1)) { if (width(cur, trim(cur, wb)) > n.bw) { L.push([cur, trim(cur, end)]); cur = wa; } end = wb; }
-    L.push([cur, b0]);
+    L.push([cur, b0, 1]);
   }
   setFont(mctx, { ...n, size: 100 }); const fm = mctx.measureText('x'), asc = (fm.fontBoundingBoxAscent || 92) / 100, desc = (fm.fontBoundingBoxDescent || 26) / 100;
   let y = 0, prevTop = null;
-  return L.map(([a, b]) => {
+  return L.map(([a, b, e]) => {
     const segs = []; let x = 0, top = 0;
     for (const r of runs) { const u = Math.max(a, r.a), v = Math.min(b, r.b); if (u < v) { const st = styleOf(n, r.st); setFont(mctx, st); const t = T.slice(u, v), w = mctx.measureText(t).width; segs.push({ t, x, st: r.st }); x += w; top = Math.max(top, st.size); } }
     if (!top) top = styleOf(n, runs.find(r => a >= r.a && a <= r.b)?.st).size; // ligne vide : la taille de la lettre où elle se trouve
     if (prevTop !== null) y += n.lh * (prevTop + top) / 2 + (desc - asc) * (prevTop - top) / 2; prevTop = top; // comme l'interligne du navigateur (même rendu qu'en écriture)
-    return { t: T.slice(a, b), w: x, y, top, segs };
+    return { t: T.slice(a, b), w: x, y, top, segs, end: !!e };
   });
 }
 // ---------- Lettre par lettre ----------
