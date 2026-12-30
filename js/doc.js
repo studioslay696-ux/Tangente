@@ -138,6 +138,7 @@ const fontOf = n => `${n.italic ? 'italic ' : ''}${n.weight} ${n.size}px "${n.fo
 function setFont(ctx, n) {
   ctx.font = fontOf(n); ctx.textBaseline = 'alphabetic'; ctx.textAlign = 'left';
   if ('letterSpacing' in ctx) ctx.letterSpacing = (n.track / 1000 * n.size) + 'px';
+  if ('wordSpacing' in ctx) ctx.wordSpacing = ((n.ws || 0) / 1000 * n.size) + 'px'; // espace entre les mots en plus (texte en bloc)
 }
 // Texte riche : n.spans = [{ a, b, font?, size?, weight?, italic?, color? }], des plages de lettres (a inclus, b exclu)
 // qui changent le style de base du texte. Le dernier réglage posé sur une lettre l'emporte.
@@ -181,10 +182,12 @@ function textLines(n) {
     if (mode === 'size') { let k = W / w0, segs;
       for (let pass = 0; pass < 2; pass++) { segs = lay(l, (sg, st) => ({ ...(sg.st || {}), size: st.size * k })); const w1 = vis(segs); if (w1 > .01) k *= W / w1; }
       return { ...l, segs, top: Math.max(...segs.map(sg => sg.st.size)), w: W }; }
-    // écarter les lettres : d (px) de plus entre chaque lettre de la ligne, sans compter les espaces de fin
-    const n1 = [...g.segment(l.t.replace(/ +$/, ''))].length - 1; if (n1 < 1) return l;
-    let d = (W - w0) / n1, segs;
-    for (let pass = 0; pass < 2; pass++) { segs = lay(l, (sg, st) => ({ ...(sg.st || {}), track: (st.track || 0) + d / st.size * 1000 })); const w1 = vis(segs); d += (W - w1) / n1; }
+    // l'écart va surtout aux espaces entre les mots (jusqu'à 0,4 corps chacune), le reste aux lettres, un peu
+    const tl = l.t.replace(/ +$/, ''), n1 = [...g.segment(tl)].length - 1, G = (tl.trim().match(/ +/g) || []).reduce((a, q) => a + q.length, 0); if (n1 < 1) return l;
+    const E = W - w0, wsT = G ? Math.min(E * .85, G * .4 * n.size) : 0, al = E ? wsT / E : 0;
+    let ws = G ? wsT / G : 0, d = (E - wsT) / n1, segs;
+    for (let pass = 0; pass < 3; pass++) { segs = lay(l, (sg, st) => ({ ...(sg.st || {}), track: (st.track || 0) + d / st.size * 1000, ws: (st.ws || 0) + ws / st.size * 1000 }));
+      const err = W - vis(segs); if (G) ws += err * al / G; d += err * (G ? 1 - al : 1) / n1; }
     return { ...l, segs, w: W };
   });
   if (mode === 'track') return out; // même corps partout : l'interligne habituel
