@@ -255,6 +255,44 @@ function patternPicker({ list, apply, draw }) {
   const p = list()[0], t = patT(p), ps = (doc.patterns || []).filter(d => usable('pattern', d)), st = (k, v) => apply(q => { q.t = { ...patT(q), [k]: v }; }, 'Placer le motif'), known = patDef(p.ref);
   const none = el('button', { class: 'vignette sans-motif', type: 'button', title: 'Sans motif : revenir à la couleur unie', 'aria-label': 'Sans motif', onclick: () => { apply(q => { q.type = 'solid'; q.color ||= '#17242E'; }, 'Sans motif'); draw(); } }, el('span', {}, 'Sans motif'));
   return [ps.length ? el('div', { class: 'motifs' }, none, ps.map(d => { const b = el('button', { class: 'vignette', type: 'button', title: d.name, 'aria-label': d.name, 'aria-pressed': String(p.ref === d.id), onclick: () => { apply(q => { q.ref = d.id; }, 'Choisir un motif'); draw(); } }); const c = vignette('pattern', d), k = newCanvas(c.width, c.height); k.getContext('2d').drawImage(c, 0, 0); b.append(k); return b; })) : null,
-    known && el('div', { class: 'grille' }, num('Échelle', t.s * 100, v => st('s', v / 100), { min: 1, max: 5000, step: 5, unit: ' %', key: 'ms' }), num('Angle', -t.a, v => st('a', -v), { min: -360, max: 360, unit: '°', key: 'ma' }), num('X', t.x, v => st('x', v), { key: 'mx' }), num('Y', t.y, v => st('y', v), { key: 'my' }), el('button', { class: 'btn large', type: 'button', onclick: () => { closePops(); enterEdit('pattern', p.ref); } }, 'Modifier ce motif')),
+    known && el('div', { class: 'grille' }, num('Échelle', t.s * 100, v => st('s', v / 100), { min: 1, max: 5000, step: 5, unit: ' %', key: 'ms' }), num('Angle', -t.a, v => st('a', -v), { min: -360, max: 360, unit: '°', key: 'ma' }), num('X', t.x, v => st('x', v), { key: 'mx' }), num('Y', t.y, v => st('y', v), { key: 'my' }), el('button', { class: 'btn large', type: 'button', onclick: () => { closePops(); enterEdit('pattern', p.ref); } }, 'Modifier ce motif'), el('button', { class: 'btn large', type: 'button', title: 'Transforme le motif en vraies formes, découpées par l’objet : il ne bougera plus quand tu modifies ou déplaces la forme', onclick: () => { closePops(); applyPattern(); } }, 'Appliquer le motif (le figer)')),
     el('div', {}, el('p', { class: 'vide', style: 'margin-bottom:5px' }, 'Ajouter un modèle'), el('div', { class: 'modeles' }, Object.entries(MODELS).map(([k, [l]]) => el('button', { class: 'btn', type: 'button', onclick: () => { const d = addModel(k, p.color); apply(q => { q.ref = d.id; }, 'Ajouter un motif'); draw(); } }, l))))];
+}
+
+// ---------- Appliquer un motif : le figer en formes ----------
+// Le motif devient un masque d'écrêtage : les tuiles, en vrais objets, découpées par la forme de l'objet.
+// Les autres remplissages et les contours restent dessous et dessus, à leur place ; opacité, fusion, effets et masque passent au groupe.
+const hasPatFill = n => (n.fills || []).some(p => p.type === 'pattern' && isOn(p) && patDef(p.ref));
+function patternTiles(n, p) {
+  const d = patLive(patDef(p.ref)), ns = patNodes(p.ref), c = cellOf(d), M = patMat(p, n), Mi = inv(M), b = bounds(n), offs = copiesOf(d, ns); if (!b || !offs.length) return [];
+  const pts = [[b.x, b.y], [b.x + b.w, b.y], [b.x, b.y + b.h], [b.x + b.w, b.y + b.h]].map(([x, y]) => app(Mi, { x, y }));
+  const i0 = Math.floor(Math.min(...pts.map(q => q.x)) / c.w) - 1, i1 = Math.ceil(Math.max(...pts.map(q => q.x)) / c.w) + 1, j0 = Math.floor(Math.min(...pts.map(q => q.y)) / c.h) - 1, j1 = Math.ceil(Math.max(...pts.map(q => q.y)) / c.h) + 1;
+  if ((i1 - i0) * (j1 - j0) * offs.length > 6000) return null; // beaucoup trop de tuiles
+  const src = mkGroup(clone(ns), d.name), sb = bounds(src), out = [], jm = new Map(); if (!sb) return [];
+  for (let j = j0; j <= j1; j++) for (let i = i0; i <= i1; i++) for (const [a, bb] of offs) {
+    const T = mul(M, mTrans(i * c.w + a, j * c.h + bb)), q = [[sb.x, sb.y], [sb.x + sb.w, sb.y], [sb.x, sb.y + sb.h], [sb.x + sb.w, sb.y + sb.h]].map(([x, y]) => app(T, { x, y }));
+    const xs = q.map(z => z.x), ys = q.map(z => z.y); if (!hitsBox({ x: Math.min(...xs), y: Math.min(...ys), w: Math.max(...xs) - Math.min(...xs), h: Math.max(...ys) - Math.min(...ys) }, b)) continue;
+    const g = freshIds(clone(src), jm); g.name = d.name; transform(g, T); out.push(g);
+  }
+  return out;
+}
+function applyPattern(list = sels()) {
+  const ns = list.filter(hasPatFill); if (!ns.length) { toast('Sélectionne un objet rempli par un motif'); return; }
+  let done = 0, big = 0;
+  for (const n of ns) {
+    const q = locate(n.id); if (!q) continue; const parts = [], fills = n.fills, k = fills.findIndex(p => p.type === 'pattern' && isOn(p) && patDef(p.ref)), p = fills[k];
+    const tiles = patternTiles(n, p); if (!tiles) { big++; continue; }
+    const bare = o => { const c = freshIds(clone(n)); delete c.opacity; delete c.blend; delete c.fx; delete c.mask; return Object.assign(c, o); };
+    const below = fills.slice(0, k), above = fills.slice(k + 1);
+    if (below.some(isOn)) parts.push(bare({ fills: below, strokes: [], name: n.name + ' (fond)' }));
+    const clipShape = bare({ fills: [], strokes: [], name: 'Forme de découpe' });
+    const G = mkGroup([...tiles, clipShape], 'Motif « ' + (patDef(p.ref)?.name || 'motif') + ' »'); G.clip = true; if ((p.opacity ?? 1) < 1) G.opacity = p.opacity;
+    parts.push(G);
+    if (above.some(isOn) || (n.strokes || []).some(isOn)) parts.push(bare({ fills: above, name: n.name + ' (contour)' }));
+    const W = mkGroup(parts, n.name + ' (motif appliqué)'); for (const k2 of ['opacity', 'blend', 'fx', 'mask', 'hidden', 'locked']) if (n[k2] !== undefined) W[k2] = clone(n[k2]);
+    q.list.splice(q.i, 1, W); S.sel.delete(n.id); S.sel.add(W.id); done++;
+  }
+  if (done) commit('Appliquer le motif');
+  toast(done ? `Motif appliqué : il fait maintenant partie du dessin et ne bougera plus.` + (big ? ` ${big} objet${big > 1 ? 's' : ''} ignoré${big > 1 ? 's' : ''} : motif trop petit pour sa taille (plus de 6000 tuiles).` : '')
+    : 'Motif trop petit par rapport à l’objet (plus de 6000 tuiles) : agrandis l’échelle du motif avant de l’appliquer.');
 }

@@ -333,7 +333,7 @@ const CMD = [
   C('hist', 'Afficher l’historique', () => { document.body.classList.toggle('sans-histo'); refresh(); }, 'ctrl+h'),
   C('palette', 'Chercher une commande…', () => openPalette(), 'ctrl+k'),
 ];
-CMD.push(C('hide', 'Masquer la sélection', hideSel, 'h'), C('unhide', 'Tout réafficher', unhideAll, 'alt+h'));
+CMD.push(C('patapply', 'Appliquer le motif (le figer en formes)', () => applyPattern()), C('hide', 'Masquer la sélection', hideSel, 'h'), C('unhide', 'Tout réafficher', unhideAll, 'alt+h'));
 const cmd = id => CMD.find(c => c.id === id);
 // H masque ce qui est sélectionné (sans sélection, H reste la Main) ; Alt+H réaffiche tout ce qui a été masqué
 function hideSel() {
@@ -347,7 +347,7 @@ function unhideAll() {
 const MENUS = {
   Fichier: ['new', 'open', 'prev', 'save', 'compact', '-', 'import', 'capture', 'material', '-', 'export', 'toboard', 'print', 'verify'],
   Édition: ['undo', 'redo', '-', 'cut', 'copy', 'paste', 'pastein', 'dup', 'del', '-', 'all', 'samefill', 'samestroke'],
-  Objet: ['group', 'ungroup', 'clip', '-', 'symbol', 'symedit', 'symdetach', 'pattern', 'editdone', '-', 'brushart', 'brushpat', 'brushsca', '-', 'blend', 'contrast', '-', 'front', 'fwd', 'bwd', 'back', '-', 'rotr', 'rotl', 'fliph', 'flipv', '-', 'radial', 'mirror', 'grid', '-', 'textpath', 'outtext', 'outkeep', 'raster'],
+  Objet: ['group', 'ungroup', 'clip', '-', 'symbol', 'symedit', 'symdetach', 'pattern', 'patapply', 'editdone', '-', 'brushart', 'brushpat', 'brushsca', '-', 'blend', 'contrast', '-', 'front', 'fwd', 'bwd', 'back', '-', 'rotr', 'rotl', 'fliph', 'flipv', '-', 'radial', 'mirror', 'grid', '-', 'textpath', 'outtext', 'outkeep', 'raster'],
   Tracé: ['union', 'subtract', 'intersect', 'exclude', '-', 'flatten', 'outline', 'offset', '-', 'simplify', 'join', 'unjoin', 'reverse', '-', 'lpeapply'],
   Calque: ['newpixel', 'adjust', 'box', 'rename', '-', 'hide', 'unhide', '-', 'mask', 'maskinv', 'masksel', 'maskapply', 'maskdel', '-', 'pcopy', 'pcut', 'vlayer'],
   Sélection: ['pall', 'pnone', 'pinv', '-', 'pgrow', 'pshrink', 'pfeather', 'psmooth', '-', 'player', 'pquick', 'ppath', '-', 'pclear', 'pclearout', 'pfill', 'pcopy', 'pcut', 'mask'],
