@@ -190,7 +190,7 @@ function buildGabarit(p, L, o) {
   if (folds.length) kids.push(mkPath(folds, [], st(L.M.wrap ? PK_COL.glue : PK_COL.fold, .3, L.M.wrap ? [.8, .8] : [3, 1.5]), L.M.wrap ? 'Début du recouvrement' : 'Pli'));
   kids.push(mkPath(cut, [], st(PK_COL.cut, .3), 'Coupe'));
   // noms des faces, sens de lecture et cotes
-  faces.filter(f => f.design || f.glue).forEach(f => {
+  if (!p.noTags) faces.filter(f => f.design || f.glue).forEach(f => {
     const fs = clamp(Math.min(f.w, f.h) * .09, 2.2, 5) * PMM, cx = o.x + (f.x + f.w / 2) * PMM, cy = o.y + (f.y + f.h / 2) * PMM;
     const t = mkText(cx, cy, `${f.name}${f.design ? ' ↑' : ''}\n${round(f.w, 1).toString().replace('.', ',')} × ${round(f.h, 1).toString().replace('.', ',')} mm`, { size: fs, align: 'center', lh: 1.3, fills: [{ type: 'solid', color: PK_COL.text, opacity: .75, on: true }], name: 'Nom de face' });
     t.m = mul(mTrans(cx, cy), mul(mRot(f.rot || 0), mTrans(0, -fs * .3))); kids.push(t);
@@ -532,6 +532,7 @@ function dimsSec(p, M) {
     el('div', { class: 'grille' }, M.dims.map(([k, l]) => el('div', { class: 'large' }, num(l, p.d[k], v => set(k, v), { min: 0, max: 2000, step: 1, unit: ' mm', key: 'pk' + k }))),
       num('Fond perdu', p.bleed, v => set('bleed', clamp(v, 0, 20), true), { min: 0, max: 20, unit: ' mm', key: 'pkb' }), num('Sécurité', p.safe, v => set('safe', clamp(v, 0, 30), true), { min: 0, max: 30, unit: ' mm', key: 'pks', title: 'Zone de sécurité : distance du bord où garder textes et logos' })),
     el('p', { class: 'vide pk-info' }, info),
+    el('label', { class: 'case' }, el('input', { type: 'checkbox', checked: !p.noTags, onchange: q => set('noTags', !q.target.checked, true) }), 'Afficher le nom et les dimensions des faces'),
     el('div', { class: 'rangee' }, el('button', { type: 'button', class: 'btn', onclick: ev => { const a = ev.currentTarget, d = el('div', { class: 'pop menu', role: 'menu' }, [...Object.entries(PACK_MODELS), ...myModels().map(c => [c, c])].map(([id, m]) => el('button', { type: 'button', role: 'menuitem', onclick: () => { closePops(); packCreate(id, p); } }, m.name))); closePops(); document.body.append(d); placePop(d, a.getBoundingClientRect()); d.querySelector('button').focus(); } }, 'Changer de modèle'),
       el('button', { type: 'button', class: 'btn', onclick: () => { PK.choose = true; packPanel(); } }, 'Nouveau packaging'),
       !PK.open3d && el('button', { type: 'button', class: 'btn', onclick: () => { PK.open3d = true; packPanel(); } }, 'Voir en 3D')),
