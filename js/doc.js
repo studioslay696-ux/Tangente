@@ -166,21 +166,34 @@ function cleanSpans(n) { const r = n.text.length ? textRuns(n).filter(q => q.st 
 // n.block = 'track' : chaque ligne garde son corps, l'espacement de ses lettres s'ouvre ou se resserre pour remplir la largeur.
 // n.block = 'size' (ou true, anciens documents) : chaque ligne prend le corps qui l'amène à la largeur, comme sur les affiches.
 // Les réglages calculés passent par les morceaux de style de chaque ligne (corps, approche).
-// Justifier (comme un traitement de texte) : dans le cadre du texte, chaque ligne s'étire jusqu'aux deux bords
-// en élargissant seulement les espaces entre les mots. Une fin de paragraphe (ou une ligne finie par un retour à la ligne)
-// s'étire aussi, sauf si elle est trop courte (moins de 60 % du cadre) : elle reste alors alignée à gauche.
+// Justifier : les lignes viennent du découpage glouton habituel (largeurs réelles des lettres et des espaces dans la police).
+// Une ligne qui n'est ni la dernière du texte ni finie par un retour à la ligne (sauf « justification forcée ») s'étire :
+// sans ses espaces de fin, l'écart delta = largeur du cadre - largeur naturelle va aux N espaces sécables (pas aux insécables),
+// delta / N chacun, au centième près, le reste sur les premiers espaces : pas de décalage cumulé, la dernière lettre tombe pile au bord.
+// Si delta / N dépasse 0,5 corps, une part contrôlée de l'écart (moitié au plus, 0,06 corps par lettre au plus) passe en approche ;
+// si ça ne suffit toujours pas, ou s'il n'y a qu'un mot, la ligne reste à gauche avec ses espacements naturels.
+const JUST_SP = .5, JUST_TR = .06;
 function justifyLines(n, L) {
-  const W = n.bw;
-  return L.map(l => {
-    const tl = l.t.replace(/ +$/, ''), G = (tl.match(/ +/g) || []).reduce((a, q) => a + q.length, 0); if (!G) return l;
-    const vis = segs => { let w = 0, last = null; for (const sg of segs) { const st = styleOf(n, sg.st); setFont(mctx, st); w = sg.x + mctx.measureText(sg.t).width; last = { sg, st }; }
-      if (last) { setFont(mctx, last.st); const sp = last.sg.t.match(/ +$/)?.[0]; if (sp) w -= mctx.measureText(sp).width; w -= (last.st.track || 0) / 1000 * last.st.size; } return w; };
-    const w0 = vis(l.segs); if (l.end && w0 < W * .6) return l;
-    // les lettres prennent un peu de l'écart (jusqu'à 45 %, au plus 0,06 corps entre deux lettres), les espaces le reste
-    const E = W - w0, n1 = Math.max(1, [...new Intl.Segmenter('fr', { granularity: 'grapheme' }).segment(tl)].length - 1), d = Math.min(E * .45, n1 * .06 * n.size) / n1;
-    let ws = (E - d * n1) / G, segs = l.segs;
-    for (let pass = 0; pass < 3; pass++) { let x = 0; segs = l.segs.map(sg => { const st = styleOf(n, sg.st), s2 = { ...(sg.st || {}), ws: (st.ws || 0) + ws / st.size * 1000, ...(d ? { track: (st.track || 0) + d / st.size * 1000 } : {}) }; setFont(mctx, styleOf(n, s2)); const o = { t: sg.t, x, st: s2 }; x += mctx.measureText(sg.t).width; return o; }); ws += (W - vis(segs)) / G; }
-    return { ...l, segs, w: W };
+  const W = n.bw, gr = new Intl.Segmenter('fr', { granularity: 'grapheme' });
+  return L.map((l, li) => {
+    if (li === L.length - 1 || (l.end && !n.jforce)) return l;
+    const tl = l.t.replace(/[ \t]+$/, ''), lead = tl.length - tl.trimStart().length, br = [];
+    for (let k = lead; k < tl.length; k++) if (tl[k] === ' ') br.push(k);
+    const N = br.length; if (!N) return l;
+    const layout = d => { const out = []; let x = 0, off = 0;
+      for (const sg of l.segs) { const st = styleOf(n, sg.st), s2 = d ? { ...(sg.st || {}), track: (st.track || 0) + d / st.size * 1000 } : sg.st, st2 = styleOf(n, s2); setFont(mctx, st2);
+        const cuts = [0, ...br.map(p => p + 1 - off).filter(c => c > 0 && c < sg.t.length), sg.t.length];
+        for (let c = 0; c < cuts.length - 1; c++) { const a = cuts[c], b = cuts[c + 1]; out.push({ t: sg.t.slice(a, b), x: x + mctx.measureText(sg.t.slice(0, a)).width, st: s2, k: br.filter(p => p < off + a).length, tr: st2.track / 1000 * st2.size || 0 }); }
+        setFont(mctx, st2); x += mctx.measureText(sg.t).width; off += sg.t.length; }
+      return out; };
+    const vis = ps => { let w = 0; for (const p of ps) { const t = p.t.replace(/[ \t]+$/, ''); if (!t) continue; setFont(mctx, styleOf(n, p.st)); w = p.x + mctx.measureText(t).width - p.tr; } return w; };
+    let d = 0, ps = layout(0), delta = W - vis(ps);
+    if (delta <= 0) return l;
+    if (delta / N > JUST_SP * n.size) { const nl = [...gr.segment(tl)].length - 1; if (nl > 0) { d = Math.min(delta * .5, nl * JUST_TR * n.size) / nl; ps = layout(d); delta = W - vis(ps); }
+      if (delta / N > JUST_SP * n.size) return l; }
+    const u = .01, units = Math.round(delta / u), q = Math.floor(units / N), rem = units - q * N, fix = delta - units * u;
+    const cum = k => (q * k + Math.min(k, rem)) * u + (k >= N ? fix : 0);
+    return { ...l, segs: ps.map(p => ({ t: p.t, x: p.x + cum(p.k), st: p.st })), w: W, just: true };
   });
 }
 const BLOCKW = new Map();
