@@ -167,14 +167,16 @@ function cleanSpans(n) { const r = n.text.length ? textRuns(n).filter(q => q.st 
 // n.block = 'size' (ou true, anciens documents) : chaque ligne prend le corps qui l'amène à la largeur, comme sur les affiches.
 // Les réglages calculés passent par les morceaux de style de chaque ligne (corps, approche).
 // Justifier (comme un traitement de texte) : dans le cadre du texte, chaque ligne s'étire jusqu'aux deux bords
-// en élargissant seulement les espaces entre les mots ; la dernière ligne d'un paragraphe reste alignée à gauche.
+// en élargissant seulement les espaces entre les mots. Une fin de paragraphe (ou une ligne finie par un retour à la ligne)
+// s'étire aussi, sauf si elle est trop courte (moins de 60 % du cadre) : elle reste alors alignée à gauche.
 function justifyLines(n, L) {
   const W = n.bw;
   return L.map(l => {
-    const tl = l.t.replace(/ +$/, ''), G = (tl.match(/ +/g) || []).reduce((a, q) => a + q.length, 0); if (l.end || !G) return l;
+    const tl = l.t.replace(/ +$/, ''), G = (tl.match(/ +/g) || []).reduce((a, q) => a + q.length, 0); if (!G) return l;
     const vis = segs => { let w = 0, last = null; for (const sg of segs) { const st = styleOf(n, sg.st); setFont(mctx, st); w = sg.x + mctx.measureText(sg.t).width; last = { sg, st }; }
       if (last) { setFont(mctx, last.st); const sp = last.sg.t.match(/ +$/)?.[0]; if (sp) w -= mctx.measureText(sp).width; } return w; };
-    let ws = (W - vis(l.segs)) / G, segs = l.segs;
+    const w0 = vis(l.segs); if (l.end && w0 < W * .6) return l;
+    let ws = (W - w0) / G, segs = l.segs;
     for (let pass = 0; pass < 2; pass++) { let x = 0; segs = l.segs.map(sg => { const st = styleOf(n, sg.st), s2 = { ...(sg.st || {}), ws: (st.ws || 0) + ws / st.size * 1000 }; setFont(mctx, styleOf(n, s2)); const o = { t: sg.t, x, st: s2 }; x += mctx.measureText(sg.t).width; return o; }); ws += (W - vis(segs)) / G; }
     return { ...l, segs, w: W };
   });

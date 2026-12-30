@@ -713,7 +713,7 @@ function editText(n, fresh = false) {
     const r = ta.read(), c = { ...t, text: r.text || ' ', spans: r.spans, onPath: null, noFx: true, block: false }, // en écriture : les lettres à plat
       lines = textLines(c), b = textBox(c, lines);
     // effets de lettres : on les voit en direct sur la toile, le texte en écriture passe en transparence par-dessus
-    const live = { ...t, text: r.text || ' ', spans: r.spans }; S.editPreview = letterFx(live) || (live.block && !live.onPath) ? live : null; ta.classList.toggle('lettres-vives', !!S.editPreview);
+    const live = { ...t, text: r.text || ' ', spans: r.spans }; S.editPreview = letterFx(live) || ((live.block || live.align === 'justify') && !live.onPath) ? live : null; ta.classList.toggle('lettres-vives', !!S.editPreview);
     const first = styleOf(t, textRuns(c).find(q => q.b > q.a)?.st); setFont(mctx, { ...t, size: lines[0]?.top || t.size, font: first.font, weight: first.weight, italic: first.italic }); const m = mctx.measureText('x'), S0 = lines[0]?.top || t.size;
     const asc = m.fontBoundingBoxAscent, top = -((t.lh * S0 - asc - m.fontBoundingBoxDescent) / 2 + asc);
     let M = t.m; if (t.onPath) { const q = textBounds(t); M = q ? mTrans(q.x + q.w / 2 - b.x - b.w / 2, q.y + q.h / 2) : M; }
