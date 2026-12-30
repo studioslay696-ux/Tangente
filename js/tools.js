@@ -478,6 +478,7 @@ tools.direct = {
       D = { mode: 'bend', sub, i: h.seg, t: clamp(h.t, .15, .85), p0: p, c: seg(sub, h.seg) }; refresh(); return;
     }
     const h = hitAt(p, { deep: true, list: doc.nodes });
+    if (h?.type === 'shape' && !h.locked) { if (e.shiftKey) S.sel.add(h.id); else setSel([h.id]); shapesToPoints([nodeOf(h.id)]); renderUI(); refresh(); return; } // une forme cliquée en Sélection directe : ses points deviennent modifiables
     if (h) { if (e.shiftKey) { S.sel.add(h.id); refresh(); } else if (!S.sel.has(h.id) || h.type !== 'path') setSel([h.id]); else { S.pts.clear(); refresh(); } if (h.type === 'path') return; }
     if (h) return;
     D = { mode: 'marquee', p0: p, p, keep: e.shiftKey ? new Set(S.pts) : new Set() };
@@ -995,6 +996,7 @@ function setTool(t) {
   endEdit?.(); if (D) cancelDrag();
   tools[S.tool].leave?.(); S.tool = t; tools[t].enter?.(); snapLines = []; snapT = null;
   if (t !== 'direct') S.pts.clear();
+  else { const sh = selected().filter(n => n.type === 'shape' && !n.locked); if (sh.length) { shapesToPoints(sh); renderUI(); } } // passer en Sélection directe : les formes choisies montrent leurs points
   dessus.style.cursor = tools[t].cursor; hint(); refresh();
 }
 function cancelDrag() { D = null; snapLines = []; revert(); if (S.sel.size) S.sel = new Set([...S.sel].filter(nodeOf)); hint(); refresh(); }

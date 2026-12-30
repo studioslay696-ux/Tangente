@@ -7,6 +7,15 @@ const need = (f, msg) => { const s = sels().filter(f); if (!s.length) toast(msg)
 
 // Remplace un objet par un autre au même endroit de la pile
 function replaceNode(id, ...by) { const q = locate(id); q.list.splice(q.i, 1, ...by); }
+// Une forme (rectangle, polygone, étoile, ellipse) devient un tracé à ses vrais points, pour la Sélection directe :
+// son arrondi passe sur chaque coin (p.r), qu'on peut ensuite régler coin par coin.
+function shapeToPoints(n) {
+  if (n.type !== 'shape' || n.locked) return false;
+  const sc = Math.sqrt(Math.abs(n.m[0] * n.m[3] - n.m[1] * n.m[2])), r = n.kind !== 'ellipse' ? (n.r || 0) * sc : 0, subs = mapSubs(shapeSubs(n), n.m);
+  subs.forEach(s => s.pts.forEach(p => { if (p.k === 'c') p.r = r; }));
+  toPathNode(n); n.subs = subs; return true;
+}
+function shapesToPoints(list) { const done = list.filter(shapeToPoints); if (done.length) { commit(done.length > 1 ? 'Formes en tracés (points modifiables)' : 'Forme en tracé (points modifiables)'); toast('Forme convertie en tracé : ses points se choisissent un par un. Ctrl+Z pour revenir à la forme.'); } return done.length; }
 function toPathNode(n) { // conversion explicite, sur place
   if (n.type === 'path') return n;
   const subs = geom(n);
