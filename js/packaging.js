@@ -484,7 +484,8 @@ function packPanel() {
     pkCanvas.addEventListener('pointerdown', e => { drag = { x: e.clientX, y: e.clientY, yaw: PK.yaw, pitch: PK.pitch }; pkCanvas.setPointerCapture(e.pointerId); });
     pkCanvas.addEventListener('pointermove', e => { if (!drag) return; PK.yaw = drag.yaw + (e.clientX - drag.x) * .5; PK.pitch = clamp(drag.pitch - (e.clientY - drag.y) * .5, -89, 89); });
     pkCanvas.addEventListener('pointerup', () => { drag = null; });
-    pkCanvas.addEventListener('wheel', e => { e.preventDefault(); PK.zoom = clamp(PK.zoom * (e.deltaY < 0 ? 1.1 : 1 / 1.1), .3, 4); }, { passive: false });
+    pkView.addEventListener('wheel', e => { e.stopPropagation(); }, { passive: true }); // la molette sur l'aperçu 3D ne zoome pas la toile derrière
+    pkCanvas.addEventListener('wheel', e => { e.preventDefault(); e.stopPropagation(); PK.zoom = clamp(PK.zoom * (e.deltaY < 0 ? 1.1 : 1 / 1.1), .3, 4); }, { passive: false });
     pkCanvas.addEventListener('dblclick', () => { PK.yaw = -32; PK.pitch = -20; PK.zoom = 1; });
   }
   if (pkRoot.contains(document.activeElement) && document.activeElement.tagName === 'INPUT') return; // pas pendant la saisie
