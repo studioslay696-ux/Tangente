@@ -310,6 +310,7 @@ let lastCommit = { key: null, t: 0 };
 const MAX_STATES = 32;
 function commit(label, key = null) {
   globalThis.solveJoints?.(); // les lignes reliées suivent avant l'instantané
+  globalThis.anchorPatterns?.(); // un motif posé sur un tracé reçoit son ancre
   const now = Date.now(), cur = hist.nodes[hist.cur];
   if (key && lastCommit.key === key && now - lastCommit.t < 900 && !cur.kids.length && cur.parent) {
     cur.doc = clone(doc); cur.t = now; cur.thumb = null;
@@ -433,7 +434,7 @@ async function restore() {
 async function openData(h, bms) {
   bitmaps.clear();
   bms.forEach(([id, blob]) => bitmaps.set(id, { blob, canvas: null, used: 0 }));
-  hist = h; trimHist(); doc = clone(h.nodes[h.cur].doc);
+  hist = h; trimHist(); doc = clone(h.nodes[h.cur].doc); globalThis.anchorPatterns?.();
   S.sel.clear(); S.pts.clear(); S.scope = null;
   await loadBitmaps(doc);
 }

@@ -122,8 +122,22 @@ const editBar = () => doc.edit ? [el('button', { class: 'btn plein', onclick: ex
 
 // ---------- Motifs ----------
 const patT = p => ({ x: 0, y: 0, s: 1, a: 0, ...p.t });
-const patFrame = (p, n) => { const q = gradPts(p, n); return mul(q.M, mTrans(q.box.x, q.box.y)); };
-const patMat = (p, n) => { const t = patT(p); return mul(patFrame(p, n), mul(mTrans(t.x, t.y), mul(mRot(t.a), mScale(t.s, t.s)))); };
+// Repère d'un motif. Les formes et les textes ont leur matrice ; un tracé a son ancre (p.o) : le motif ne glisse plus
+// quand on déplace un point ou que le cadre de l'objet change. Sans ancre (ancien document), le coin du cadre.
+const ownFrame = n => n.type === 'shape' || (n.type === 'text' && !n.onPath);
+const patFrame = (p, n) => { if (p.o && !ownFrame(n)) return mTrans(p.o.x, p.o.y); const q = gradPts(p, n); return mul(q.M, mTrans(q.box.x, q.box.y)); };
+const patMat = (p, n) => { const t = patT(p), k = t.k; return mul(patFrame(p, n), mul(mTrans(t.x, t.y), mul(mRot(t.a), k ? mul(mScale(t.s, t.s), [k[0], k[1], k[2], k[3], 0, 0]) : mScale(t.s, t.s)))); };
+// Écrit la place voulue L (matrice du motif sur la page) dans p.t, relative au repère actuel
+function setPatPlace(p, n, L) {
+  if (!ownFrame(n)) p.o = { x: L[4], y: L[5] };
+  const R = mul(inv(patFrame(p, n)), L), a = Math.atan2(R[1], R[0]) * 180 / Math.PI, s = Math.hypot(R[0], R[1]) || 1, K = mul(inv(mul(mRot(a), mScale(s, s))), [R[0], R[1], R[2], R[3], 0, 0]);
+  const plain = Math.abs(K[0] - 1) + Math.abs(K[1]) + Math.abs(K[2]) + Math.abs(K[3] - 1) < 1e-7;
+  p.t = { x: R[4], y: R[5], s, a, ...(plain ? {} : { k: [K[0], K[1], K[2], K[3]] }) };
+}
+// Donne une ancre aux motifs des tracés qui n'en ont pas, à la place qu'ils occupent : rien ne bouge à l'écran
+function anchorPatterns(d = doc) {
+  eachNode(n => { if (ownFrame(n)) return; for (const p of [...(n.fills || []), ...(n.strokes || [])]) if (p.type === 'pattern' && !p.o) { const q = gradPts(p, n); p.o = { x: q.box.x, y: q.box.y }; } }, allLists(d).flat().filter(Boolean));
+}
 const patLive = d => editing('pattern', d.id) ? { ...d, ...(({ x, y, w, h }) => ({ x, y, w, h }))(doc.boards[0]) } : d;
 // Plus petite cellule qui se répète en grille, et la place des tuiles dedans
 function cellOf(d) {
@@ -157,10 +171,13 @@ function patPaint(ctx, p, n, back) {
   const q = ctx.createPattern(t.cv, 'repeat'); q.setTransform(new DOMMatrix(mul(M, mScale(t.c.w / t.cv.width, t.c.h / t.cv.height)))); return q;
 }
 // Un tracé pivoté emporte son motif. Les formes et les textes le font déjà par leur matrice.
+// Le motif suit l'objet : déplacé, tourné, et agrandi avec lui ; « taille fixe » (p.fixe) : ses tuiles gardent leur taille.
 function keepPattern(n, T) {
-  const a = Math.atan2(T[1], T[0]) * 180 / Math.PI; if (n.m || !n.fills || Math.abs(a) < 1e-6 || T[0] * T[3] - T[1] * T[2] < 0) return null;
-  const ps = [...n.fills, ...n.strokes].filter(p => p.type === 'pattern').map(p => { const W = patMat(p, n), o = app(T, { x: W[4], y: W[5] }); return { p, L: mul(mTrans(o.x, o.y), mul(mRot(a), [W[0], W[1], W[2], W[3], 0, 0])) }; });
-  return () => ps.forEach(({ p, L }) => { const R = mul(inv(patFrame(p, n)), L); p.t = { x: R[4], y: R[5], s: Math.hypot(R[0], R[1]), a: Math.atan2(R[1], R[0]) * 180 / Math.PI }; });
+  const ps = [...(n.fills || []), ...(n.strokes || [])].filter(p => p.type === 'pattern'); if (!ps.length) return null;
+  const a = Math.atan2(T[1], T[0]) * 180 / Math.PI, flip = T[0] * T[3] - T[1] * T[2] < 0;
+  const L = ps.map(p => { const W = patMat(p, n), o = app(T, { x: W[4], y: W[5] });
+    return { p, L: p.fixe ? mul(mTrans(o.x, o.y), mul(flip ? ID : mRot(a), [W[0], W[1], W[2], W[3], 0, 0])) : mul(T, W) }; });
+  return () => L.forEach(({ p, L }) => setPatPlace(p, n, L));
 }
 // Aperçu répété autour de la tuile pendant sa modification
 function drawTiling(ctx, k) {
@@ -255,7 +272,7 @@ function patternPicker({ list, apply, draw }) {
   const p = list()[0], t = patT(p), ps = (doc.patterns || []).filter(d => usable('pattern', d)), st = (k, v) => apply(q => { q.t = { ...patT(q), [k]: v }; }, 'Placer le motif'), known = patDef(p.ref);
   const none = el('button', { class: 'vignette sans-motif', type: 'button', title: 'Sans motif : revenir à la couleur unie', 'aria-label': 'Sans motif', onclick: () => { apply(q => { q.type = 'solid'; q.color ||= '#17242E'; }, 'Sans motif'); draw(); } }, el('span', {}, 'Sans motif'));
   return [ps.length ? el('div', { class: 'motifs' }, none, ps.map(d => { const b = el('button', { class: 'vignette', type: 'button', title: d.name, 'aria-label': d.name, 'aria-pressed': String(p.ref === d.id), onclick: () => { apply(q => { q.ref = d.id; }, 'Choisir un motif'); draw(); } }); const c = vignette('pattern', d), k = newCanvas(c.width, c.height); k.getContext('2d').drawImage(c, 0, 0); b.append(k); return b; })) : null,
-    known && el('div', { class: 'grille' }, num('Échelle', t.s * 100, v => st('s', v / 100), { min: 1, max: 5000, step: 5, unit: ' %', key: 'ms' }), num('Angle', -t.a, v => st('a', -v), { min: -360, max: 360, unit: '°', key: 'ma' }), num('X', t.x, v => st('x', v), { key: 'mx' }), num('Y', t.y, v => st('y', v), { key: 'my' }), el('button', { class: 'btn large', type: 'button', onclick: () => { closePops(); enterEdit('pattern', p.ref); } }, 'Modifier ce motif'), el('button', { class: 'btn large', type: 'button', title: 'Transforme le motif en vraies formes, découpées par l’objet : il ne bougera plus quand tu modifies ou déplaces la forme', onclick: () => { closePops(); applyPattern(); } }, 'Appliquer le motif (le figer)')),
+    known && el('div', { class: 'grille' }, num('Échelle', t.s * 100, v => st('s', v / 100), { min: 1, max: 5000, step: 5, unit: ' %', key: 'ms' }), num('Angle', -t.a, v => st('a', -v), { min: -360, max: 360, unit: '°', key: 'ma' }), num('X', t.x, v => st('x', v), { key: 'mx' }), num('Y', t.y, v => st('y', v), { key: 'my' }), el('button', { class: 'btn large', type: 'button', onclick: () => { closePops(); enterEdit('pattern', p.ref); } }, 'Modifier ce motif'), el('label', { class: 'case large', title: 'Coché : les tuiles gardent leur taille quand tu agrandis l’objet, le motif se prolonge. Décoché : le motif grandit avec l’objet.' }, el('input', { type: 'checkbox', checked: !!p.fixe, onchange: e => { apply(q => { if (e.target.checked) q.fixe = true; else delete q.fixe; }, 'Taille du motif'); draw(); } }), 'Taille fixe quand l’objet change de taille'), el('button', { class: 'btn large', type: 'button', title: 'Transforme le motif en vraies formes, découpées par l’objet : il ne bougera plus quand tu modifies ou déplaces la forme', onclick: () => { closePops(); applyPattern(); } }, 'Appliquer le motif (le figer)')),
     el('div', {}, el('p', { class: 'vide', style: 'margin-bottom:5px' }, 'Ajouter un modèle'), el('div', { class: 'modeles' }, Object.entries(MODELS).map(([k, [l]]) => el('button', { class: 'btn', type: 'button', onclick: () => { const d = addModel(k, p.color); apply(q => { q.ref = d.id; }, 'Ajouter un motif'); draw(); } }, l))))];
 }
 
