@@ -174,10 +174,12 @@ function justifyLines(n, L) {
   return L.map(l => {
     const tl = l.t.replace(/ +$/, ''), G = (tl.match(/ +/g) || []).reduce((a, q) => a + q.length, 0); if (!G) return l;
     const vis = segs => { let w = 0, last = null; for (const sg of segs) { const st = styleOf(n, sg.st); setFont(mctx, st); w = sg.x + mctx.measureText(sg.t).width; last = { sg, st }; }
-      if (last) { setFont(mctx, last.st); const sp = last.sg.t.match(/ +$/)?.[0]; if (sp) w -= mctx.measureText(sp).width; } return w; };
+      if (last) { setFont(mctx, last.st); const sp = last.sg.t.match(/ +$/)?.[0]; if (sp) w -= mctx.measureText(sp).width; w -= (last.st.track || 0) / 1000 * last.st.size; } return w; };
     const w0 = vis(l.segs); if (l.end && w0 < W * .6) return l;
-    let ws = (W - w0) / G, segs = l.segs;
-    for (let pass = 0; pass < 2; pass++) { let x = 0; segs = l.segs.map(sg => { const st = styleOf(n, sg.st), s2 = { ...(sg.st || {}), ws: (st.ws || 0) + ws / st.size * 1000 }; setFont(mctx, styleOf(n, s2)); const o = { t: sg.t, x, st: s2 }; x += mctx.measureText(sg.t).width; return o; }); ws += (W - vis(segs)) / G; }
+    // les lettres prennent un peu de l'écart (jusqu'à 45 %, au plus 0,06 corps entre deux lettres), les espaces le reste
+    const E = W - w0, n1 = Math.max(1, [...new Intl.Segmenter('fr', { granularity: 'grapheme' }).segment(tl)].length - 1), d = Math.min(E * .45, n1 * .06 * n.size) / n1;
+    let ws = (E - d * n1) / G, segs = l.segs;
+    for (let pass = 0; pass < 3; pass++) { let x = 0; segs = l.segs.map(sg => { const st = styleOf(n, sg.st), s2 = { ...(sg.st || {}), ws: (st.ws || 0) + ws / st.size * 1000, ...(d ? { track: (st.track || 0) + d / st.size * 1000 } : {}) }; setFont(mctx, styleOf(n, s2)); const o = { t: sg.t, x, st: s2 }; x += mctx.measureText(sg.t).width; return o; }); ws += (W - vis(segs)) / G; }
     return { ...l, segs, w: W };
   });
 }
