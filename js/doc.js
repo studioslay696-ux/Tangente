@@ -161,7 +161,28 @@ function textRuns(n) {
 }
 // Ramène les plages à des morceaux sans chevauchement, collés quand ils se ressemblent
 function cleanSpans(n) { const r = n.text.length ? textRuns(n).filter(q => q.st && q.b > q.a).map(q => ({ a: q.a, b: q.b, ...q.st })) : []; if (r.length) n.spans = r; else delete n.spans; }
+// Texte en bloc (n.block) : chaque ligne prend le corps qui l'amène à la largeur du bloc (le cadre, sinon la ligne la plus longue).
+// Les lignes courtes grossissent : un pavé bien carré, comme sur les affiches. Les corps calculés passent par les morceaux de style de chaque ligne.
 function textLines(n) {
+  const L = textLines0(n); if (!n.block || n.onPath || !L.length) return L;
+  const wOf = segs => { let w = 0, last = null; for (const sg of segs) { const st = styleOf(n, sg.st); setFont(mctx, st); w = sg.x + mctx.measureText(sg.t).width; last = { sg, st }; }
+    if (last) { const sp = last.sg.t.match(/ +$/)?.[0]; if (sp) { setFont(mctx, last.st); w -= mctx.measureText(sp).width; } } return w; };
+  const W = n.bw || Math.max(1, ...L.map(l => wOf(l.segs)));
+  // écart régulier entre les lignes : de la ligne de base d'une ligne au haut des capitales de la suivante (Interligne 1 : 18 % du corps de base)
+  setFont(mctx, { ...n, size: 100 }); const cap = (mctx.measureText('H').actualBoundingBoxAscent || 70) / 100, desc = (mctx.measureText('gjpqy').actualBoundingBoxDescent || 22) / 100, gap = Math.max(0, n.size * (n.lh - .82));
+  let y = 0, prev = null;
+  return L.map(l => {
+    let segs = l.segs, top = l.top; const w0 = l.t.trim() ? wOf(segs) : 0;
+    if (w0 > .01) { let k = W / w0;
+      for (let pass = 0; pass < 2; pass++) { // deux passes : la largeur d'un texte ne suit pas tout à fait son corps (approches, arrondis)
+        let x = 0; segs = l.segs.map(sg => { const st = styleOf(n, sg.st), s2 = { ...(sg.st || {}), size: st.size * k }; setFont(mctx, styleOf(n, s2)); const o = { t: sg.t, x, st: s2 }; x += mctx.measureText(sg.t).width; return o; });
+        const w1 = wOf(segs); if (w1 > .01) k *= W / w1; }
+      top = Math.max(...segs.map(sg => sg.st.size)); }
+    if (prev) y += (/[gjpqyç]/.test(prev.t) ? desc * prev.top : 0) + gap + cap * top; prev = { t: l.t, top };
+    return { ...l, segs, top, w: w0 > .01 ? W : l.w, y };
+  });
+}
+function textLines0(n) {
   if (!n.spans?.length) { // texte d'un seul style (le cas courant)
     setFont(mctx, n);
     const out = [];
