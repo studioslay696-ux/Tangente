@@ -161,26 +161,58 @@ function textRuns(n) {
 }
 // Ramène les plages à des morceaux sans chevauchement, collés quand ils se ressemblent
 function cleanSpans(n) { const r = n.text.length ? textRuns(n).filter(q => q.st && q.b > q.a).map(q => ({ a: q.a, b: q.b, ...q.st })) : []; if (r.length) n.spans = r; else delete n.spans; }
-// Texte en bloc (n.block) : chaque ligne prend le corps qui l'amène à la largeur du bloc (le cadre, sinon la ligne la plus longue).
-// Les lignes courtes grossissent : un pavé bien carré, comme sur les affiches. Les corps calculés passent par les morceaux de style de chaque ligne.
+// Texte en bloc : toutes les lignes à la même largeur (le cadre du texte, sinon la ligne la plus longue).
+// n.block = 'track' : chaque ligne garde son corps, l'espacement de ses lettres s'ouvre ou se resserre pour remplir la largeur.
+// n.block = 'size' (ou true, anciens documents) : chaque ligne prend le corps qui l'amène à la largeur, comme sur les affiches.
+// Les réglages calculés passent par les morceaux de style de chaque ligne (corps, approche).
+const BLOCKW = new Map();
 function textLines(n) {
-  const L = textLines0(n); if (!n.block || n.onPath || !L.length) return L;
-  const wOf = segs => { let w = 0, last = null; for (const sg of segs) { const st = styleOf(n, sg.st); setFont(mctx, st); w = sg.x + mctx.measureText(sg.t).width; last = { sg, st }; }
-    if (last) { const sp = last.sg.t.match(/ +$/)?.[0]; if (sp) { setFont(mctx, last.st); w -= mctx.measureText(sp).width; } } return w; };
-  const W = n.bw || Math.max(1, ...L.map(l => wOf(l.segs)));
-  // écart régulier entre les lignes : de la ligne de base d'une ligne au haut des capitales de la suivante (Interligne 1 : 18 % du corps de base)
-  setFont(mctx, { ...n, size: 100 }); const cap = (mctx.measureText('H').actualBoundingBoxAscent || 70) / 100, desc = (mctx.measureText('gjpqy').actualBoundingBoxDescent || 22) / 100, gap = Math.max(0, n.size * (n.lh - .82));
-  let y = 0, prev = null;
-  return L.map(l => {
-    let segs = l.segs, top = l.top; const w0 = l.t.trim() ? wOf(segs) : 0;
-    if (w0 > .01) { let k = W / w0;
-      for (let pass = 0; pass < 2; pass++) { // deux passes : la largeur d'un texte ne suit pas tout à fait son corps (approches, arrondis)
-        let x = 0; segs = l.segs.map(sg => { const st = styleOf(n, sg.st), s2 = { ...(sg.st || {}), size: st.size * k }; setFont(mctx, styleOf(n, s2)); const o = { t: sg.t, x, st: s2 }; x += mctx.measureText(sg.t).width; return o; });
-        const w1 = wOf(segs); if (w1 > .01) k *= W / w1; }
-      top = Math.max(...segs.map(sg => sg.st.size)); }
-    if (prev) y += (/[gjpqyç]/.test(prev.t) ? desc * prev.top : 0) + gap + cap * top; prev = { t: l.t, top };
-    return { ...l, segs, top, w: w0 > .01 ? W : l.w, y };
+  if (!n.block || n.onPath) return textLines0(n);
+  const mode = n.block === 'track' ? 'track' : 'size', g = new Intl.Segmenter('fr', { granularity: 'grapheme' });
+  // écarter les lettres : on va à la ligne (lignes équilibrées dans chaque paragraphe) pour que les lettres s'écartent le moins possible
+  const B = mode === 'track' ? blockLayout(n) : null, L = B ? textLines0({ ...n, text: B.text, bw: 0 }) : textLines0(n); if (!L.length) return L;
+  const vis = segs => { // largeur visible : sans les espaces de fin ni l'approche après la dernière lettre
+    let w = 0, last = null; for (const sg of segs) { const st = styleOf(n, sg.st); setFont(mctx, st); w = sg.x + mctx.measureText(sg.t).width; last = { sg, st }; }
+    if (last) { setFont(mctx, last.st); const sp = last.sg.t.match(/ +$/)?.[0]; if (sp) w -= mctx.measureText(sp).width; w -= (last.st.track || 0) / 1000 * last.st.size; } return w; };
+  const lay = (l, f) => { let x = 0; return l.segs.map(sg => { const s2 = f(sg, styleOf(n, sg.st)); setFont(mctx, styleOf(n, s2)); const o = { t: sg.t, x, st: s2 }; x += mctx.measureText(sg.t).width; return o; }); };
+  const W = B ? B.W : n.bw || Math.max(1, ...L.map(l => vis(l.segs)));
+  const out = L.map(l => {
+    const w0 = l.t.trim() ? vis(l.segs) : 0; if (w0 <= .01) return l;
+    if (mode === 'size') { let k = W / w0, segs;
+      for (let pass = 0; pass < 2; pass++) { segs = lay(l, (sg, st) => ({ ...(sg.st || {}), size: st.size * k })); const w1 = vis(segs); if (w1 > .01) k *= W / w1; }
+      return { ...l, segs, top: Math.max(...segs.map(sg => sg.st.size)), w: W }; }
+    // écarter les lettres : d (px) de plus entre chaque lettre de la ligne, sans compter les espaces de fin
+    const n1 = [...g.segment(l.t.replace(/ +$/, ''))].length - 1; if (n1 < 1) return l;
+    let d = (W - w0) / n1, segs;
+    for (let pass = 0; pass < 2; pass++) { segs = lay(l, (sg, st) => ({ ...(sg.st || {}), track: (st.track || 0) + d / st.size * 1000 })); const w1 = vis(segs); d += (W - w1) / n1; }
+    return { ...l, segs, w: W };
   });
+  if (mode === 'track') return out; // même corps partout : l'interligne habituel
+  // lignes de corps différents : écart régulier, mesuré sur les vraies lettres de chaque ligne (accents, ascendantes, jambages)
+  const ink = l => { let a = 0, dd = 0; for (const sg of l.segs) { setFont(mctx, styleOf(n, sg.st)); const m = mctx.measureText(sg.t || ' '); a = Math.max(a, m.actualBoundingBoxAscent || 0); dd = Math.max(dd, m.actualBoundingBoxDescent || 0); } return [a || l.top * .7, dd]; };
+  const gap = Math.max(0, n.size * (n.lh - .82)); let y = 0, prev = null;
+  return out.map(l => { const [asc, desc] = ink(l); if (prev) y += prev + gap + asc; prev = desc; return { ...l, y }; });
+}
+// Coupures du texte en bloc : dans chaque paragraphe, des lignes de longueur proche (pas de petite dernière ligne).
+// Sans cadre, on essaie plusieurs largeurs et on garde celle où la ligne la plus écartée l'est le moins.
+// Une coupure remplace une espace par un retour à la ligne : le texte garde sa longueur, les styles par lettres restent en place.
+function blockLayout(n) {
+  const key = JSON.stringify([n.text, n.spans, n.font, n.size, n.weight, n.italic, n.track, n.caps, n.bw]); if (BLOCKW.has(key)) return BLOCKW.get(key);
+  setFont(mctx, n); const T = n.text, sp = mctx.measureText(' ').width, paras = []; let p = 0;
+  for (const raw of T.split('\n')) { const words = []; const re = /[^ ]+/g; let m; while ((m = re.exec(raw))) { const q = { a: p + m.index, w: mctx.measureText(m[0]).width, n: [...m[0]].length }, prev = words.at(-1);
+    if (prev && (/^[%:;!?»)\]]/.test(m[0]) || /^[«(\[]$/.test(raw.slice(prev.a - p, prev.a - p + 1)) && prev.n === 1)) { prev.w += sp + q.w; prev.n += 1 + q.n; } else words.push(q); } // pas de coupure avant « % », « : », « ) »… ni après « ( » seul
+    paras.push(words); p += raw.length + 1; }
+  const greedy = (ws, W) => { const lines = []; let cur = [], w = 0; for (const x of ws) { const add = cur.length ? w + sp + x.w : x.w; if (cur.length && add > W) { lines.push(cur); cur = [x]; w = x.w; } else { cur.push(x); w = add; } } if (cur.length) lines.push(cur); return lines; };
+  const lw = l => l.reduce((s2, x) => s2 + x.w, 0) + sp * (l.length - 1), lc = l => l.reduce((s2, x) => s2 + x.n, 0) + l.length - 1;
+  const balanced = (ws, W) => { const k = greedy(ws, W).length; if (k < 2) return greedy(ws, W); let lo = Math.max(...ws.map(x => x.w)), hi = W; for (let i = 0; i < 22; i++) { const m = (lo + hi) / 2; if (greedy(ws, m).length <= k) hi = m; else lo = m; } return greedy(ws, hi); };
+  const layout = W => { const all = paras.map(ws => ws.length ? balanced(ws, W) : [[]]), ls = all.flat().filter(l => l.length), Wb = n.bw || Math.max(1, ...ls.map(lw));
+    return { all, W: Wb, cost: Math.max(0, ...ls.map(l => lc(l) > 1 ? (Wb - lw(l)) / (lc(l) - 1) / n.size : 0)) + .02 * ls.length }; }; // peu d'écart, et pas trop de lignes
+  let best;
+  if (n.bw) best = layout(n.bw);
+  else { const full = paras.filter(ws => ws.length), maxW = Math.max(1, ...full.map(lw)), lo = Math.max(1, maxW * .2, ...paras.flat().map(x => x.w));
+    for (let i = 0; i <= 48; i++) { const r = layout(lo + (maxW - lo) * i / 48); if (!best || r.cost < best.cost - 1e-4) best = r; } }
+  const chars = T.split(''); best.all.forEach(ls => ls.slice(1).forEach(l => { if (l.length) chars[l[0].a - 1] = '\n'; })); // l'espace avant chaque ligne devient une coupure
+  const out = { text: chars.join(''), W: best.W }; if (BLOCKW.size > 200) BLOCKW.clear(); BLOCKW.set(key, out); return out;
 }
 function textLines0(n) {
   if (!n.spans?.length) { // texte d'un seul style (le cas courant)
