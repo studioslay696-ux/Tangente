@@ -130,11 +130,10 @@ let lpePick = null;
 function mirrorObjUi(e, set, n) { return objPickUi(e, set, n, 'Objet', 'l’objet qui sert de centre'); }
 function objPickUi(e, set, n, label, what) {
   const opts = [['', '— choisir un objet —']]; eachNode(q => { if (q.id !== n.id && q.type !== 'adjust') opts.push([q.id, q.name || q.type]); });
-  return [el('div', { class: 'large' }, pick(label, e.obj && nodeOf(e.obj) ? e.obj : '', opts, v => set({ obj: v || null }))),
-    el('button', { type: 'button', class: 'btn large', title: `Clique ensuite sur ${what} (Échap pour annuler)`, onclick: () => {
-      lpePick = q => { if (!q) { toast('Aucun objet à cet endroit'); return; } if (q.id === n.id) { toast('Choisis un autre objet que celui-ci'); return; } set({ obj: q.id }); toast(`${label} : « ${q.name} »`); };
-      dessus.style.cursor = 'crosshair'; toast(`Clique sur ${what}`);
-    } }, 'Pointer l’objet sur le dessin')];
+  const pipette = ib('picker', `Pipette : clique ensuite sur ${what} dans le dessin (Échap pour annuler)`, () => {
+    lpePick = q => { if (!q) { toast('Aucun objet à cet endroit'); return; } if (q.id === n.id) { toast('Choisis un autre objet que celui-ci'); return; } set({ obj: q.id }); toast(`${label} : « ${q.name} »`); };
+    dessus.style.cursor = 'crosshair'; toast(`Clique sur ${what}`); });
+  return [el('div', { class: 'large', style: 'display:flex;gap:4px;align-items:flex-end' }, el('div', { style: 'flex:1;min-width:0' }, pick(label, e.obj && nodeOf(e.obj) ? e.obj : '', opts, v => set({ obj: v || null }))), pipette)];
 }
 dessus.addEventListener('pointerdown', ev => {
   if (!lpePick) return; ev.stopImmediatePropagation(); ev.preventDefault();
