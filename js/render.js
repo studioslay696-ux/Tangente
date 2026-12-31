@@ -97,7 +97,8 @@ function dropLayer(ctx, x, alpha, blend, filter) {
 
 // Aspect sur le bord seulement : l'opacité et la fusion agissent depuis le bord de l'objet jusqu'à n.aspEdge vers l'intérieur,
 // puis s'estompe vite ; le cœur de l'objet reste tel quel. Le bord se trouve en floutant le vide autour de l'objet, puis par un seuil.
-const edgeOn = n => n.aspEdge > 0 && !n.aspKeep && (n.opacity < 1 || (n.blend || 'normal') !== 'normal' || !!n.aspEdgeStyle);
+// « Le long de l'objet » (n.aspLin = { a : angle, s, e : début et fin en % }) : même effet, mais d'un bout à l'autre de l'objet
+const edgeOn = n => (n.aspEdge > 0 || !!n.aspLin) && !n.aspKeep && (n.opacity < 1 || (n.blend || 'normal') !== 'normal' || !!n.aspEdgeStyle);
 // Styles du bord pour les motifs : vers l'extérieur, les traits s'affinent, raccourcissent ou s'espacent (au lieu de s'estomper)
 const hash1 = i => { const v = Math.sin(i * 127.1 + 311.7) * 43758.5453; return v - Math.floor(v); };
 // Distance de chaque pixel plein au vide le plus proche (deux passes, à peu près euclidienne)
@@ -139,7 +140,7 @@ function edgeStyle(bx, prog, n, Ts) {
 const edgeCache = new Map();
 const keyNum = (k, v) => typeof v === 'number' ? Math.round(v * 1e4) / 1e4 : v; // clés de cache : sans les miettes de calcul
 function drawEdgeAspect(ctx, n, k, ready) { // ready : l'objet déjà dessiné dans un calque (sable, etc.)
-  const T = ctx.getTransform(), W = ctx.canvas.width, H = ctx.canvas.height, sc = Math.hypot(T.a, T.b) || k, sg = Math.max(.5, n.aspEdge * sc / 1.5);
+  const T = ctx.getTransform(), W = ctx.canvas.width, H = ctx.canvas.height, sc = Math.hypot(T.a, T.b) || k, sg = Math.max(.5, (n.aspLin ? 0 : n.aspEdge || 0) * sc / 1.5);
   // tout se fait dans la zone de l'objet (pas tout l'écran) ; le résultat est gardé, et resservi décalé quand on ne fait que déplacer l'objet
   const q = bounds(n), fxPad = (n.fx || []).some(f => f.on !== false && (f.type === 'shadow' || f.type === 'blur')) ? 80 * sc : 0, pad = Math.ceil(sg * 3 + fxPad) + 2;
   const scr = (x, y) => [T.a * x + T.c * y + T.e, T.b * x + T.d * y + T.f];
@@ -158,6 +159,15 @@ function drawEdgeAspect(ctx, n, k, ready) { // ready : l'objet déjà dessiné d
   if (hit?.key !== key) {
     const body = ready || tempLayer(ctx); if (!ready) { drawBody(body, n, k); if (n.mask && n.mask.on !== false) maskOut(body, n.mask, k); }
     const mk = (cw, chh) => { const c = document.createElement('canvas'); c.width = cw; c.height = chh; return c.getContext('2d', { willReadFrequently: true }); };
+    let prog = null, edge; // avancée de l'effet : 0 = rien, 1 = effet entier ; prog pour les styles de motif, edge pour l'opacité
+    if (n.aspLin) { // le long de l'objet : une rampe linéaire sur toute sa longueur, dans la direction choisie
+      const L = n.aspLin, a = (L.a || 0) * Math.PI / 180, dx = Math.cos(a), dy = Math.sin(a), b = q || { x: 0, y: 0, w: 1, h: 1 };
+      const pr = [[b.x, b.y], [b.x + b.w, b.y], [b.x, b.y + b.h], [b.x + b.w, b.y + b.h]].map(([x, y]) => x * dx + y * dy), lo = Math.min(...pr), hi = Math.max(...pr), cx = b.x + b.w / 2, cy = b.y + b.h / 2, c0 = (lo + hi) / 2;
+      const at = v => { const [X, Y] = scr(cx + dx * (v - c0), cy + dy * (v - c0)); return [X - x0, Y - y0]; };
+      const [ax, ay] = at(lo + (hi - lo) * (L.s ?? 0) / 100), [bx2, by2] = at(lo + (hi - lo) * (L.e ?? 100) / 100);
+      const ramp = () => { const e = mk(w, h), gr = e.createLinearGradient(ax, ay, bx2, by2); gr.addColorStop(0, 'rgba(0,0,0,0)'); gr.addColorStop(1, 'rgba(0,0,0,1)'); e.fillStyle = gr; e.fillRect(0, 0, w, h); return e; };
+      edge = ramp(); if (n.aspEdgeStyle) prog = ramp();
+    } else {
     // le flou se calcule en plus petit quand il est large (même résultat, bien plus rapide)
     const f = Math.max(1, Math.min(8, Math.floor(sg / 3))), sw = Math.max(1, Math.ceil(w / f)), shh = Math.max(1, Math.ceil(h / f));
     const out = mk(sw, shh); out.fillStyle = '#000'; out.fillRect(0, 0, sw, shh); out.globalCompositeOperation = 'destination-out'; out.drawImage(body.canvas, x0, y0, w, h, 0, 0, w / f, h / f);
@@ -167,12 +177,13 @@ function drawEdgeAspect(ctx, n, k, ready) { // ready : l'objet déjà dessiné d
     const m = mk(sw, shh); m.filter = `blur(${sg / f}px)`; m.drawImage(out.canvas, 0, 0); m.filter = 'none';
     // seuil : le vide flouté vaut ~0,07 à la largeur choisie et ~0,15 aux 7 dixièmes ; on en fait un bord net, plein jusque-là puis fondu court
     const im = m.getImageData(0, 0, sw, shh), D = im.data, lo = .068 * 255, hi = .147 * 255;
-    let prog = null; // avancée vers le bord : 0 à la limite intérieure, 1 sur le bord (pour les styles de motif)
+    // avancée vers le bord : 0 à la limite intérieure, 1 sur le bord (pour les styles de motif)
     if (n.aspEdgeStyle) { const pd = new ImageData(sw, shh); for (let i = 3; i < D.length; i += 4) pd.data[i] = clamp((D[i] - lo) / (127.5 - lo), 0, 1) * 255;
       const pc = mk(sw, shh); pc.putImageData(pd, 0, 0); prog = mk(w, h); prog.imageSmoothingEnabled = true; prog.drawImage(pc.canvas, 0, 0, w / f, h / f, 0, 0, w, h); }
     for (let i = 3; i < D.length; i += 4) { const v = (D[i] - lo) / (hi - lo); D[i] = v <= 0 ? 0 : v >= 1 ? 255 : v * v * (3 - 2 * v) * 255; D[i - 3] = D[i - 2] = D[i - 1] = 0; }
     m.putImageData(im, 0, 0);
-    const edge = mk(w, h); edge.imageSmoothingEnabled = true; edge.drawImage(m.canvas, 0, 0, w / f, h / f, 0, 0, w, h);
+    edge = mk(w, h); edge.imageSmoothingEnabled = true; edge.drawImage(m.canvas, 0, 0, w / f, h / f, 0, 0, w, h);
+    }
     let src = body.canvas, sx = -x0, sy = -y0;
     if (prog) { const b2 = mk(w, h); b2.drawImage(body.canvas, -x0, -y0); edgeStyle(b2, prog, n, [T.a, T.b, T.c, T.d, T.e - x0, T.f - y0]); src = b2.canvas; sx = sy = 0; }
     // fusion normale : une seule image, alpha × (1 − bord × (1 − opacité)). Deux morceaux superposés laissaient une bande claire là où ils se raccordent
