@@ -47,7 +47,22 @@ const LPE = {
       return { x: cx + (p.x - cx) * (1 + k * v / 2), y: p.y }; }; // perspective
     return polySubs(flattenSubs(subs).map(s => ({ closed: s.closed, pts: s.pts.map(f) }))); },
     ui: (e, set) => [pick('Style', e.style, [['arch', 'Arche'], ['bulge', 'Renflement'], ['wave', 'Vague'], ['twist', 'Torsion'], ['persp', 'Perspective']], v => set({ style: v })), num('Courbure', e.bend, v => set({ bend: clamp(v, -100, 100) }), { min: -100, max: 100, unit: ' %', key: 'lb' })] },
+  // Booléen, comme dans Blender : un autre objet sert de coupeur ; on enlève ce qui est dedans, on ne garde que ce qui est dedans,
+  // ou on l'ajoute. Le coupeur reste un objet à part, qu'on déplace ou modifie : la coupe suit en direct.
+  bool: { name: 'Booléen', d: { op: 'subtract', obj: null }, onAdd: q => { const c = boolGuess(q); if (c) q.lpe.at(-1).obj = c; },
+    run: (subs, e, n) => { const t = e.obj && nodeOf(e.obj); if (!t || t.id === n.id || !subs.length) return subs; const ts = geom(t).filter(s => s.pts.length > 1); if (!ts.length) return subs;
+      const cut = toPaper(ts.map(s => ({ ...s, closed: true })), t.rule || 'nonzero');
+      if (allClosed(subs)) { if (e.op === 'union') return boolSubs([{ subs, rule: n.rule || 'nonzero' }, { subs: ts, rule: t.rule || 'nonzero' }], 'union');
+        const r = boolSubs([{ subs, rule: n.rule || 'nonzero' }, { subs: ts, rule: t.rule || 'nonzero' }], e.op === 'intersect' ? 'intersect' : 'subtract'); return r.length ? r : [{ closed: false, pts: [] }]; }
+      if (e.op === 'union') return subs; // un trait ouvert : on le coupe au bord du coupeur
+      const r = fromPaper(toPaper(subs, n.rule || 'nonzero')[e.op === 'intersect' ? 'intersect' : 'subtract'](cut, { insert: false, trace: false })); return r.length ? r : [{ closed: false, pts: [] }]; },
+    ui: (e, set, n) => { const t = e.obj && nodeOf(e.obj);
+      return [el('div', { class: 'large' }, pick('Opération', e.op, [['subtract', 'Enlever ce qui est dedans'], ['intersect', 'Garder ce qui est dedans (enlever dehors)'], ['union', 'Ajouter la zone']], v => set({ op: v }))),
+        ...objPickUi(e, set, n, 'Coupeur', 'l’objet qui découpe'),
+        t && el('button', { type: 'button', class: 'btn large', title: 'Le coupeur reste là, juste caché : on peut le réafficher dans les calques pour le déplacer', onclick: () => { const q = nodeOf(t.id); if (!q) return; q.hidden = !q.hidden; commit(q.hidden ? 'Masquer le coupeur' : 'Afficher le coupeur'); } }, t.hidden ? 'Afficher le coupeur' : 'Masquer le coupeur')]; } },
 };
+// Coupeur proposé d'office : un autre objet vectoriel sélectionné en même temps, sinon rien
+function boolGuess(q) { const o = selected().find(z => z.id !== q.id && VEC(z) && z.type !== 'text'); return o?.id || null; }
 const reverseCopy = s => { const q = clone(s); reverseSub(q); return q; };
 // Une symétrie sur un axe (x : axe vertical, y : axe horizontal). Un tracé ouvert dont un bout touche l'axe est raccordé
 // à son reflet ; une forme fermée posée contre l'axe (deux points dessus, reliés le long de l'axe) devient une seule forme,
@@ -112,12 +127,13 @@ function weldSubs(subs, tol) {
 }
 // Symétrie par rapport à un objet (comme le « Mirror Object » de Blender) : on le choisit dans la liste ou en cliquant dessus
 let lpePick = null;
-function mirrorObjUi(e, set, n) {
+function mirrorObjUi(e, set, n) { return objPickUi(e, set, n, 'Objet', 'l’objet qui sert de centre'); }
+function objPickUi(e, set, n, label, what) {
   const opts = [['', '— choisir un objet —']]; eachNode(q => { if (q.id !== n.id && q.type !== 'adjust') opts.push([q.id, q.name || q.type]); });
-  return [el('div', { class: 'large' }, pick('Objet', e.obj && nodeOf(e.obj) ? e.obj : '', opts, v => set({ obj: v || null }))),
-    el('button', { type: 'button', class: 'btn large', title: 'Clique ensuite sur l’objet qui sert de centre (Échap pour annuler)', onclick: () => {
-      lpePick = q => { if (!q) { toast('Aucun objet à cet endroit'); return; } if (q.id === n.id) { toast('Choisis un autre objet que celui-ci'); return; } set({ obj: q.id }); toast(`Symétrie autour de « ${q.name} »`); };
-      dessus.style.cursor = 'crosshair'; toast('Clique sur l’objet qui sert de centre');
+  return [el('div', { class: 'large' }, pick(label, e.obj && nodeOf(e.obj) ? e.obj : '', opts, v => set({ obj: v || null }))),
+    el('button', { type: 'button', class: 'btn large', title: `Clique ensuite sur ${what} (Échap pour annuler)`, onclick: () => {
+      lpePick = q => { if (!q) { toast('Aucun objet à cet endroit'); return; } if (q.id === n.id) { toast('Choisis un autre objet que celui-ci'); return; } set({ obj: q.id }); toast(`${label} : « ${q.name} »`); };
+      dessus.style.cursor = 'crosshair'; toast(`Clique sur ${what}`);
     } }, 'Pointer l’objet sur le dessin')];
 }
 dessus.addEventListener('pointerdown', ev => {
@@ -132,7 +148,7 @@ function lpeApply(n, g) {
   if (lpeBusy.has(n.id)) return g; // deux objets en miroir l'un de l'autre : on ne tourne pas en rond
   lpeBusy.add(n.id);
   try {
-    const refs = n.lpe.map(e => e.obj && e.on !== false && nodeOf(e.obj) ? bounds(nodeOf(e.obj)) : 0); // l'objet de référence bouge : on recalcule
+    const refs = n.lpe.map(e => e.obj && e.on !== false && nodeOf(e.obj) ? (e.type === 'bool' ? geom(nodeOf(e.obj)) : bounds(nodeOf(e.obj))) : 0); // l'objet de référence bouge : on recalcule
     const key = JSON.stringify([g, n.lpe, refs]), hit = lpeCache.get(n.id); if (hit?.key === key) return hit.subs; return lpeRun(n, g, key);
   } finally { lpeBusy.delete(n.id); }
 }
