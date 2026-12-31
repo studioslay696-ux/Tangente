@@ -357,7 +357,7 @@ function addNode(n) { scopeList().push(n); return n; }
 
 // Sélection : déplacer, redimensionner, pivoter
 tools.select = {
-  name: 'Sélection', key: 'v', cursor: 'default', help: 'Double-clic pour entrer dans un groupe. Alt + glisser duplique. Ctrl ou Maj sur une poignée : proportions gardées.',
+  name: 'Sélection', key: 'v', cursor: 'default', help: 'Double-clic ou Tab : modifier les points. Double-clic sur un groupe pour y entrer. Alt + glisser duplique. Ctrl ou Maj sur une poignée : proportions gardées.',
   hover(p, s) { const h = hitFrame(s); return h?.kind === 'scale' && h.i % 2 === 1 && h.f.sel.length === 1 && isSimpleLine(h.f.sel[0]) ? 'move' : h ? frameCursor(h) : guideAt(s) && !hitAt(p) ? (guideAt(s).axis === 'x' ? 'col-resize' : 'row-resize') : 'default'; },
   down(e, p, s) {
     if (e.dbl) {
@@ -365,7 +365,7 @@ tools.select = {
       if (h?.type === 'text') { editText(h); return; }
       if (h?.type === 'symbol') { enterEdit('symbol', h.ref, h.var); return; }
       if (h?.type === 'group') { S.scope = h.id; const c = hitAt(p, { list: h.children }); setSel(c ? [c.id] : []); return; }
-      if (h && (h.type === 'path' || h.type === 'bool')) { setSel([h.id]); setTool('direct'); return; }
+      if (h && (h.type === 'path' || h.type === 'bool' || h.type === 'shape')) { setSel([h.id]); setTool('direct'); return; } // double-clic : on passe à ses points
       if (!h && S.scope) { S.scope = locate(S.scope)?.parent?.id || null; setSel([]); return; }
     }
     const fh = hitFrame(s);

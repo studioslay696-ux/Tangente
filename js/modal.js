@@ -136,6 +136,10 @@ window.addEventListener('keydown', e => {
     if (typing(e) || document.querySelector('dialog[open]') || document.body.classList.contains('mode-planche') || D || S.editing || !S.sel.size) return;
     e.preventDefault(); e.stopImmediatePropagation(); closePops(); rbStart(); return;
   }
+  if (e.key === 'Tab' && !e.ctrlKey && !e.metaKey && !e.altKey && !e.shiftKey && !e.repeat && !typing(e) && !document.querySelector('dialog[open]') && !document.body.classList.contains('mode-planche') && !D && !S.editing
+    && (S.tool === 'direct' || (S.tool === 'select' && selected().some(n => ['path', 'shape', 'bool'].includes(n.type))))) { // Tab, comme le mode Édition de Blender : objets ⇄ points
+    e.preventDefault(); e.stopImmediatePropagation(); closePops(); setTool(S.tool === 'direct' ? 'select' : 'direct'); renderUI(); return;
+  }
   if (e.ctrlKey || e.metaKey || e.altKey || e.shiftKey || e.repeat) return;
   const lk = e.key.toLowerCase(); if (lk !== 'g' && lk !== 'r' && lk !== 's') return;
   if (typing(e) || document.querySelector('dialog[open]') || document.body.classList.contains('mode-planche') || D || S.editing || doc.sel?.bmp && tools[S.tool].px) return;
