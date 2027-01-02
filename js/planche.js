@@ -17,10 +17,20 @@
   const kvKeys = async () => { const d = await db; if (!d) return []; return new Promise(ok => { const q = d.transaction('kv').objectStore('kv').getAllKeys(); q.onsuccess = () => ok(q.result); q.onerror = () => ok([]); }); };
   const newBoard = name => ({ id: uid(), name, view: { x: 120, y: 90, z: 1 }, cards: [], links: [] });
   const imgIds = list => new Set(list.flatMap(b => b.cards.filter(c => c.kind === 'image').map(c => c.img)));
+  // Enregistrement automatique : 0,4 s après le dernier changement ; l'état s'affiche dans la barre,
+  // et si on ferme l'onglet ou change d'app entre-temps, on enregistre tout de suite.
+  let dirty = false;
+  const setEtat = (t, ko) => { etat.textContent = t; etat.classList.toggle('ko', !!ko); };
+  async function flush() {
+    clearTimeout(saveT); saveT = 0; if (!dirty || !data) return; dirty = false; setEtat('Enregistrement…');
+    try { await kvSet('planches', data); setEtat(dirty ? 'Enregistrement…' : 'Enregistré'); return true; }
+    catch { dirty = true; setEtat('Non enregistré', true); toast('Planche non enregistrée : stockage plein'); return false; }
+  }
   function save() {
+    dirty = true; setEtat('Enregistrement…');
     clearTimeout(saveT);
     saveT = setTimeout(async () => {
-      try { await kvSet('planches', data); } catch { toast('Planche non enregistrée : stockage plein'); return; }
+      if (!await flush()) return;
       // images qui ne servent plus à rien, ni dans les planches ni dans l'annulation : effacées du stockage
       const keep = imgIds([...data.list, ...[...undo, ...redo].map(s => JSON.parse(s))]);
       (await kvKeys()).filter(k => typeof k === 'string' && k.startsWith('pimg:') && !keep.has(k.slice(5))).forEach(k => { kvDel(k); const u = imgs.get(k.slice(5)); if (u) URL.revokeObjectURL(u); imgs.delete(k.slice(5)); });
@@ -42,6 +52,7 @@
   const root = el('section', { id: 'planche', 'aria-label': 'Planche' });
   const nom = el('input', { class: 'texte pl-nom', 'aria-label': 'Nom de la planche', spellcheck: 'false' });
   const teintes = el('div', { class: 'pl-teintes', role: 'group', 'aria-label': 'Couleur des notes' });
+  const etat = el('span', { class: 'pl-etat', role: 'status', 'aria-live': 'polite', title: 'Les planches s’enregistrent toutes seules dans ce navigateur' }, 'Enregistré');
   const zoomBtn = el('button', { type: 'button', class: 'btn', title: 'Tout voir (Ctrl+0)', onclick: () => fit() });
   const fichier = el('input', { type: 'file', accept: 'image/*', multiple: true, hidden: true });
   const barre = el('div', { class: 'pl-barre' },
@@ -51,7 +62,7 @@
     outil('Titre', 'Un titre pour regrouper des idées', () => addCard('titre')),
     outil('Image', 'Ajouter des images (ou glisse-les, ou colle-les)', () => fichier.click()),
     outil('Couleur', 'Une pastille de couleur', () => addCard('couleur')),
-    el('span', { class: 'pl-sep' }), teintes, el('span', { style: 'flex:1' }), zoomBtn);
+    el('span', { class: 'pl-sep' }), teintes, el('span', { style: 'flex:1' }), etat, zoomBtn);
   function outil(l, t, fn) { return el('button', { type: 'button', class: 'btn', title: t, onclick: fn }, l); }
   const liens = document.createElementNS('http://www.w3.org/2000/svg', 'svg'); liens.setAttribute('class', 'pl-liens');
   const cartes = el('div', { class: 'pl-cartes' }), monde = el('div', { class: 'pl-monde' }, liens, cartes);
@@ -230,7 +241,8 @@
   vue.addEventListener('pointermove', e => {
     if (!drag) return; const p = toWorld(e.clientX, e.clientY);
     if (drag.mode === 'pan') { const dx = e.clientX - drag.sx, dy = e.clientY - drag.sy; if (Math.hypot(dx, dy) > 3) drag.click = false; B.view.x = drag.v.x + dx; B.view.y = drag.v.y + dy; setView(); return; }
-    if (drag.mode === 'carte') { const dx = Math.round(p.x - drag.p0.x), dy = Math.round(p.y - drag.p0.y); if (dx || dy) drag.did = true; drag.orig.forEach(([k, x, y]) => { const c = byId(k); c.x = x + dx; c.y = y + dy; const d = cartes.querySelector(`[data-id="${k}"]`); if (d) place(d, c); }); drawLinks(); return; }
+    if (drag.mode === 'carte') { let dx = Math.round(p.x - drag.p0.x), dy = Math.round(p.y - drag.p0.y); if (dx || dy) drag.did = true;
+      if (!e.altKey) [dx, dy] = linkSnap(drag, dx, dy); /* aimant : un lien presque droit devient droit (Alt : sans aimant) */ drag.orig.forEach(([k, x, y]) => { const c = byId(k); c.x = x + dx; c.y = y + dy; const d = cartes.querySelector(`[data-id="${k}"]`); if (d) place(d, c); }); drawLinks(); return; }
     if (drag.mode === 'redim') { const c = byId(drag.id), w = Math.max(60, Math.round(drag.w + p.x - drag.p0.x)); c.w = w; if (drag.r) c.h = Math.round(w * drag.r); else c.h = Math.max(0, Math.round(drag.h + p.y - drag.p0.y)) || c.h; drag.did = true; const d = cartes.querySelector(`[data-id="${c.id}"]`); if (d) place(d, c); drawLinks(); return; }
     if (drag.mode === 'lier') { const a = byId(drag.from), A = box(a); drag.p = p; drawLinks(curve(edge(A, p), p)); return; }
     if (drag.mode === 'cadre') {
@@ -240,6 +252,22 @@
       cartes.querySelectorAll('.pl-carte').forEach(d => d.classList.toggle('choisie', sel.has(d.dataset.id)));
     }
   });
+  // Aimant des liens : si un lien entre une carte déplacée et une carte fixe est presque horizontal ou vertical,
+  // la carte se cale pour que le lien soit bien droit (centres alignés).
+  function linkSnap(d, dx, dy) {
+    const moving = new Set(d.orig.map(o => o[0])), start = new Map(d.orig.map(([k, x, y]) => [k, { x, y }])), tol = 10 / B.view.z;
+    let bx = null, by = null;
+    for (const l of B.links) {
+      const [m, f] = moving.has(l.a) && !moving.has(l.b) ? [l.a, l.b] : moving.has(l.b) && !moving.has(l.a) ? [l.b, l.a] : []; if (!m) continue;
+      const cm = byId(m), cf = byId(f); if (!cm || !cf) continue;
+      const s = start.get(m), bm = box({ ...cm, x: s.x, y: s.y }), bf = box(cf);
+      const ex = bf.x + bf.w / 2 - (bm.x + bm.w / 2) - dx, ey = bf.y + bf.h / 2 - (bm.y + bm.h / 2) - dy; // écart restant entre les centres
+      if (Math.abs(ey) < tol && (by === null || Math.abs(ey) < Math.abs(by))) by = ey;
+      if (Math.abs(ex) < tol && (bx === null || Math.abs(ex) < Math.abs(bx))) bx = ex;
+    }
+    d.snapped = bx !== null || by !== null;
+    return [dx + Math.round(bx ?? 0), dy + Math.round(by ?? 0)];
+  }
   const release = e => {
     const d = drag; drag = null; vue.classList.remove('main'); cadre.hidden = true; if (!d) return;
     if (d.mode === 'pan') { if (d.click) { sel.clear(); selLink = null; render(); } else save(); return; }
@@ -310,6 +338,9 @@
     await addImages([f]);
     toast(`Ajouté à la planche « ${B.name} »`);
   }
+  addEventListener('pagehide', () => { flush(); });
+  document.addEventListener('visibilitychange', () => { if (document.hidden) flush(); });
+  addEventListener('beforeunload', e => { if (dirty) { flush(); e.preventDefault(); } });
   CMD.push(C('toboard', 'Envoyer vers la planche', sendToBoard), C('board', 'Ouvrir la planche', () => setMode(!on())));
 
   let wanted = false; try { wanted = localStorage.getItem('tangente-mode') === 'planche'; } catch { /* rien */ }
