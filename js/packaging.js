@@ -478,6 +478,7 @@ const pkSec = (title, ...c) => el('section', { class: 'pk-sec' }, el('h3', {}, t
 function packPanel() {
   if (!pkRoot) {
     pkRoot = el('aside', { id: 'pack', 'aria-label': 'Packaging' }); $('#scene').append(pkRoot);
+    pkRoot.addEventListener('wheel', e => { e.stopPropagation(); }, { passive: true }); // la molette fait défiler le panneau, pas zoomer la toile derrière
     pkCanvas = el('canvas', { class: 'pk-3d', 'aria-label': 'Aperçu 3D du packaging (glisse pour tourner, molette pour zoomer)' });
     pkView = el('div', { class: 'pk-vue' }); $('#scene').append(pkView);
     let drag = null;
@@ -836,8 +837,8 @@ function drawPackTags(ctx) {
 function drawPackDims(ctx) {
   if (!PK.on || pkDrag || !doc?.nodes) return;
   const ns = selected().filter(n => !isGabarit(n)); if (!ns.length) return; const q = unionBox(ns.map(bounds).filter(Boolean)); if (!q || (q.w < .01 && q.h < .01)) return;
-  const cx = q.x + q.w / 2, cy = q.y + q.h / 2, p = packs().find(z => { const r = packRect(z); return cx >= r.x && cx <= r.x + r.w && cy >= r.y && cy <= r.y + r.h; }); if (!p) return;
-  const L = packLayout(p), fs = absFaces(L, packOrigin(p)), f = faceAt(fs, cx, cy), safe = p.safe * PMM, BL = '#3A57C8', RED = '#D7263D';
+  const cx = q.x + q.w / 2, cy = q.y + q.h / 2, p = packs().find(z => { const r = packRect(z); return cx >= r.x && cx <= r.x + r.w && cy >= r.y && cy <= r.y + r.h; }); // hors d'un packaging (ou sans packaging) : les cotes de taille quand même
+  const f = p ? faceAt(absFaces(packLayout(p), packOrigin(p)), cx, cy) : null, safe = p ? p.safe * PMM : 0, BL = '#3A57C8', RED = '#D7263D';
   const mm = v => fr(v / PMM) + ' mm', a = toScr(q), b = toScr({ x: q.x + q.w, y: q.y + q.h });
   ctx.save(); ctx.font = '600 11px "Plex Cond", sans-serif'; ctx.textBaseline = 'middle'; ctx.textAlign = 'center'; ctx.lineWidth = 1;
   const tag = (t, x, y, c) => { const w = ctx.measureText(t).width + 10; ctx.fillStyle = '#FFFFFF'; ctx.strokeStyle = c; ctx.beginPath(); ctx.roundRect(Math.round(x - w / 2) + .5, Math.round(y - 9) + .5, w, 18, 4); ctx.fill(); ctx.stroke(); ctx.fillStyle = c; ctx.fillText(t, x, y + 1); };
@@ -845,10 +846,15 @@ function drawPackDims(ctx) {
     ctx.strokeStyle = c; ctx.setLineDash(dash ? [3, 3] : []); ctx.beginPath(); ctx.moveTo(x0, y0); ctx.lineTo(x1, y1); ctx.stroke(); ctx.setLineDash([]);
     const vx = y1 - y0, vy = x0 - x1, k = 4 / (Math.hypot(vx, vy) || 1); ctx.beginPath(); for (const [x, y] of [[x0, y0], [x1, y1]]) { ctx.moveTo(x - vx * k, y - vy * k); ctx.lineTo(x + vx * k, y + vy * k); } ctx.stroke();
     tag(t, (x0 + x1) / 2, (y0 + y1) / 2, c); };
+  // un trait droit (deux points) : sa longueur, le long du trait
+  const ln = ns.length === 1 && ns[0].type === 'path' && ns[0].subs.length === 1 && ns[0].subs[0].pts.length === 2 && !ns[0].subs[0].closed && ns[0].subs[0].pts.every(z => !z.ix && !z.iy && !z.ox && !z.oy) ? ns[0].subs[0].pts : null;
+  if (ln) { const A = toScr(ln[0]), B2 = toScr(ln[1]), L2 = Math.hypot(ln[1].x - ln[0].x, ln[1].y - ln[0].y), ang = Math.abs(Math.atan2(ln[1].y - ln[0].y, ln[1].x - ln[0].x) * 180 / Math.PI) % 180;
+    const straight = Math.min(ang, 180 - ang) < .05 || Math.abs(ang - 90) < .05;
+    tag(mm(L2) + (straight ? '' : ` · ${fr(Math.round(Math.min(ang, 180 - ang) * 10) / 10)}°`), (A.x + B2.x) / 2, (A.y + B2.y) / 2 - 16, BL); }
   // taille, avec la part de la face
   const pc = (v, w) => f ? ` · ${Math.round(v / w * 100)} %` : '';
-  cote(Math.round(a.x) + .5, Math.round(a.y) - 14.5, Math.round(b.x) + .5, Math.round(a.y) - 14.5, mm(q.w) + pc(q.w, f?.Wd), BL);
-  cote(Math.round(b.x) + 14.5, Math.round(a.y) + .5, Math.round(b.x) + 14.5, Math.round(b.y) + .5, mm(q.h) + pc(q.h, f?.Hd), BL);
+  if (q.w > .01 && !(ln && q.h < .01)) cote(Math.round(a.x) + .5, Math.round(a.y) - 14.5, Math.round(b.x) + .5, Math.round(a.y) - 14.5, mm(q.w) + pc(q.w, f?.Wd), BL);
+  if (q.h > .01 && !(ln && q.w < .01)) cote(Math.round(b.x) + 14.5, Math.round(a.y) + .5, Math.round(b.x) + 14.5, Math.round(b.y) + .5, mm(q.h) + pc(q.h, f?.Hd), BL);
   // distances aux bords de la face
   if (f) {
     const F0 = toScr({ x: f.X, y: f.Y }), F1 = toScr({ x: f.X + f.Wd, y: f.Y + f.Hd }), my = Math.round(a.y + Math.min(18, (b.y - a.y) / 4)) + .5, mx = Math.round(a.x + Math.min(18, (b.x - a.x) / 4)) + .5; // décalées vers le coin : pas sous les cotes de taille
