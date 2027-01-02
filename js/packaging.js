@@ -554,7 +554,7 @@ function packPanel() {
   const choose = !p || PK.choose;
   pkRoot.replaceChildren(el('div', { class: 'pk-tete' }, el('h2', {}, 'Packaging'), p && !choose && el('span', { class: 'pk-modele' }, M.name),
     p && choose && el('button', { type: 'button', class: 'btn petit', style: 'margin-left:auto', onclick: () => { PK.choose = false; packPanel(); } }, 'Retour')),
-    ...(choose ? [modelsSec(), makeSec()] : [listSec(p), dimsSec(p, M), M.view === 'fold' && foldSec(p), fondSec(p), codesSec(), checksSec(), exportSec(p)]));
+    ...(choose ? [drawSec(), modelsSec(), makeSec()] : [drawSec(), listSec(p), dimsSec(p, M), M.view === 'fold' && foldSec(p), fondSec(p), codesSec(), checksSec(), exportSec(p)]));
   // fenêtre 3D
   pkView.hidden = !p || !PK.open3d || choose; pkView.classList.toggle('grand', PK.big);
   if (p) {
@@ -698,6 +698,48 @@ function importDieline(txt, fileName) {
   walk(root, '');
   if (!nodes.length) { toast('Aucun trait dans ce fichier.'); return; }
   saveAndUse(modelFromNodes(nodes, fileName.replace(/\.svg$/i, ''), names));
+}
+// ---------- Un packaging depuis un dessin : on dessine le contour (et ses plis en pointillés), un clic, c'est fait ----------
+function packFromDrawing() {
+  const ns = sels().filter(n => !isGabarit(n) && !n.packId); if (!ns.length) { toast('Dessine le contour de ta boîte ou de ton étiquette, sélectionne-le, puis clique encore.'); return; }
+  let res = modelFromNodes(ns, '');
+  if (res.error) { // rien de reconnu comme coupe (une forme pleine, par exemple) : la plus grande forme fermée est le contour
+    const leaves = pathLeaves(ns).filter(n => geom(n).some(q => q.closed)), big = leaves.reduce((m, n) => { const b = bounds(n); return b && b.w * b.h > m.a ? { n, a: b.w * b.h } : m; }, { a: -1 }).n;
+    if (big) { const cp = clone(ns), mark = l => l.forEach(n => { if (n.id === big.id) n.packRole = 'cut'; if (n.children) mark(n.children); }); mark(cp); res = modelFromNodes(cp, ''); } }
+  if (res.error) { toast(res.error); return; }
+  const n = packs().length + 1, name = 'Mon packaging ' + n; res.model.name = name;
+  const cut = unionBox(pathLeaves(ns).filter(z => (z.packRole || guessRole(z)) === 'cut' || geom(z).some(q => q.closed)).map(bounds).filter(Boolean)) || unionBox(ns.map(bounds));
+  const bleed = 3, pad = (bleed + 6) * PMM, cx = cut.x + cut.w / 2, cy = cut.y + cut.h / 2;
+  const board = doc.boards.find(b => b.pack && cx >= b.x && cx <= b.x + b.w && cy >= b.y && cy <= b.y + b.h);
+  // le dessin devient le gabarit : ses traits sont retirés (Ctrl+Z les rend)
+  ns.forEach(z => locate(z.id) && replaceNode(z.id)); prune(); S.sel.clear();
+  const ok = packApply({ model: 'custom', custom: res.model, d: {}, bleed, safe: 3, minPt: 6, board: board?.id || null, x: Math.round(cut.x - pad), y: Math.round(cut.y - pad) }, 'Packaging depuis le dessin');
+  if (!ok) return; PK.checks = null; PK.choose = false; packPanel(); refresh();
+  toast(`${name} : ${fr(res.model.w)} × ${fr(res.model.h)} mm` + (res.model.fold.length ? ', avec ses plis' : '') + '. Tu peux dessiner dessus.');
+}
+// Marquer les cotes : de vraies lignes de cote (en mm) ajoutées au dessin, pour la sélection
+function packMarkDims() {
+  const ns = selected().filter(n => !isGabarit(n)); if (!ns.length) { toast('Sélectionne un objet pour marquer ses cotes.'); return; }
+  const q = unionBox(ns.map(bounds).filter(Boolean)); if (!q) return;
+  const C = '#3A57C8', st = [{ type: 'solid', color: C, opacity: 1, on: true, width: .25 * PMM }], g = 5 * PMM, tk = 1.5 * PMM, sz = 3 * PMM, out = [];
+  const mm = v => fr(v / PMM) + ' mm';
+  const cote = (a, b, t) => { const dx = b.x - a.x, dy = b.y - a.y, l = Math.hypot(dx, dy) || 1, nx = -dy / l * tk, ny = dx / l * tk;
+    out.push(mkPath([{ closed: false, pts: [P(a.x, a.y), P(b.x, b.y)] }, { closed: false, pts: [P(a.x - nx, a.y - ny), P(a.x + nx, a.y + ny)] }, { closed: false, pts: [P(b.x - nx, b.y - ny), P(b.x + nx, b.y + ny)] }], [], clone(st), 'Ligne de cote'));
+    const tx = mkText(0, 0, t, { size: sz, font: 'Plex Cond', weight: 600, fills: [{ type: 'solid', color: C, opacity: 1, on: true }], name: 'Cote ' + t }), tb = bounds(tx);
+    const mx = (a.x + b.x) / 2, my = (a.y + b.y) / 2, vert = Math.abs(dx) < Math.abs(dy);
+    const px = vert ? mx + tk * 1.5 : mx - tb.w / 2, py = vert ? my - tb.h / 2 : my - tk * 1.5 - tb.h;
+    transform(tx, mTrans(px - tb.x, py - tb.y)); out.push(tx); };
+  const n0 = ns.length === 1 && ns[0].type === 'path' ? geom(ns[0]) : null, ln = n0 && n0.length === 1 && !n0[0].closed && n0[0].pts.length === 2 ? n0[0].pts : null;
+  if (ln) { const [a, b] = ln, dx = b.x - a.x, dy = b.y - a.y, l = Math.hypot(dx, dy) || 1, ox = dy / l * g, oy = -dx / l * g; cote({ x: a.x + ox, y: a.y + oy }, { x: b.x + ox, y: b.y + oy }, mm(l)); }
+  else { if (q.w > .01) cote({ x: q.x, y: q.y - g }, { x: q.x + q.w, y: q.y - g }, mm(q.w)); if (q.h > .01) cote({ x: q.x + q.w + g, y: q.y }, { x: q.x + q.w + g, y: q.y + q.h }, mm(q.h)); }
+  const grp = mkGroup(out, 'Cotes'); addNode(grp); S.sel = new Set([grp.id]); commit('Marquer les cotes'); renderUI(); refresh();
+}
+function drawSec() {
+  const ns = sels().filter(n => !isGabarit(n));
+  return pkSec('Depuis mon dessin',
+    el('p', { class: 'vide' }, 'Dessine le contour (rectangle, forme, tracé) à la taille voulue. Les traits en pointillés deviennent des plis. Sélectionne, puis :'),
+    el('div', { class: 'rangee' }, el('button', { type: 'button', class: 'btn plein', disabled: !ns.length, onclick: packFromDrawing }, 'Faire un packaging de mon dessin'),
+      el('button', { type: 'button', class: 'btn', disabled: !selected().length, title: 'Ajoute au dessin des lignes de cote en mm (largeur, hauteur, ou longueur d’un trait)', onclick: packMarkDims }, 'Marquer les cotes')));
 }
 function makeSec() {
   const sel = pathLeaves(sels()), count = r => sel.filter(n => roleOf(n) === r).length;
