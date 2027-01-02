@@ -393,6 +393,66 @@ function packTexture(L) {
   drawDoc(x, [k, 0, 0, k, -o.x * k, -o.y * k], { bg: false, nodes: designNodes() }); // seulement ce qui est sur le plan du packaging
   PK.tex = { c, s }; PK.texKey = key; return PK.tex;
 }
+// ---------- Export pour Blender : un fichier .glb (glTF binaire), que Blender ouvre d'office (Fichier › Importer › glTF 2.0) ----------
+// La boîte dans l'état de l'aperçu 3D (pliée comme le curseur « Plier »), chaque pan avec son morceau du dessin en texture,
+// le contenant (bouteille, pot, canette) en couleur unie. Unités : mètres, l'axe Y vers le haut.
+function triPoly(poly) { // polygone simple (même creux) en triangles, par oreilles
+  const P2 = poly.slice(); if (P2.length > 3 && Math.hypot(P2[0][0] - P2.at(-1)[0], P2[0][1] - P2.at(-1)[1]) < 1e-9) P2.pop();
+  const n = P2.length; if (n < 3) return { pts: P2, tris: [] };
+  let idx = [...Array(n).keys()]; const area = P2.reduce((a, [x, y], i) => { const [x2, y2] = P2[(i + 1) % n]; return a + x * y2 - x2 * y; }, 0); if (area < 0) idx.reverse();
+  const tris = [], cr = (a, b, c) => (b[0] - a[0]) * (c[1] - a[1]) - (b[1] - a[1]) * (c[0] - a[0]);
+  while (idx.length > 3) {
+    let cut = false;
+    for (let i = 0; i < idx.length; i++) {
+      const a = idx[(i + idx.length - 1) % idx.length], b = idx[i], c = idx[(i + 1) % idx.length];
+      if (cr(P2[a], P2[b], P2[c]) <= 1e-12) continue;
+      if (idx.some(j => j !== a && j !== b && j !== c && cr(P2[a], P2[b], P2[j]) >= 0 && cr(P2[b], P2[c], P2[j]) >= 0 && cr(P2[c], P2[a], P2[j]) >= 0)) continue;
+      tris.push([a, b, c]); idx.splice(i, 1); cut = true; break;
+    }
+    if (!cut) { for (let i = 1; i < idx.length - 1; i++) tris.push([idx[0], idx[i], idx[i + 1]]); idx = []; break; } // forme trop tordue : en éventail
+  }
+  if (idx.length === 3) tris.push(idx); return { pts: P2, tris };
+}
+async function packExportGlb(p = curPack()) {
+  if (!p) return toast('Choisis d’abord un packaging');
+  const L = packLayout(p), fold = L.M.view === 'fold' ? PK.fold : 0, prims = packPrims(L, fold);
+  // la texture : le dessin du packaging, assez fin pour l'impression à l'écran (4096 px au plus)
+  const sc = Math.min(12, 4096 / Math.max(L.w, L.h)), c = document.createElement('canvas'); c.width = Math.max(1, Math.ceil(L.w * sc)); c.height = Math.max(1, Math.ceil(L.h * sc));
+  const x = c.getContext('2d'), o = packOrigin(p), k = sc / PMM, b = packBoard(p);
+  x.fillStyle = b?.bg ? col(b.bg) : '#FFFFFF'; x.fillRect(0, 0, c.width, c.height);
+  drawDoc(x, [k, 0, 0, k, -o.x * k, -o.y * k], { bg: false, nodes: designNodes(p) });
+  const png = new Uint8Array(await (await new Promise(r => c.toBlob(r, 'image/png'))).arrayBuffer());
+  const P3 = q => [q[0] / 1000, -q[1] / 1000, -q[2] / 1000]; // mm → m ; y vers le haut (un demi-tour autour de X, sans miroir)
+  const tex = { pos: [], uv: [], ind: [] }, flat = new Map(); // flat : couleur → { pos, ind }
+  for (const q of prims) {
+    if (q.pts) { const key = q.color.join(','), g = flat.get(key) || { color: q.color, metal: q.metal, pos: [], ind: [] }; flat.set(key, g); const b0 = g.pos.length / 3;
+      q.pts.forEach(pt => g.pos.push(...P3(pt))); for (let i = 1; i < q.pts.length - 1; i++) g.ind.push(b0, b0 + i, b0 + i + 1); continue; }
+    const { pts, tris } = triPoly(q.poly), b0 = tex.pos.length / 3;
+    for (const [u, v] of pts) { tex.pos.push(...P3(V3.add(q.o, V3.add(V3.k(q.ux, u), V3.k(q.uy, v))))); tex.uv.push(u * sc / c.width, v * sc / c.height); }
+    tris.forEach(t => tex.ind.push(b0 + t[0], b0 + t[1], b0 + t[2]));
+  }
+  // assemblage glTF binaire
+  const chunks = [], views = [], accs = []; let off = 0;
+  const addView = (bytes, target) => { const pad = (4 - (off % 4)) % 4; if (pad) { chunks.push(new Uint8Array(pad)); off += pad; } views.push({ buffer: 0, byteOffset: off, byteLength: bytes.byteLength, ...(target ? { target } : {}) }); chunks.push(new Uint8Array(bytes.buffer, bytes.byteOffset, bytes.byteLength)); off += bytes.byteLength; return views.length - 1; };
+  const addAcc = (arr, type, comp, target) => { const n = type === 'VEC3' ? 3 : type === 'VEC2' ? 2 : 1, data = comp === 5125 ? new Uint32Array(arr) : new Float32Array(arr), a = { bufferView: addView(data, target), componentType: comp, count: arr.length / n, type };
+    if (type === 'VEC3') { a.min = [0, 1, 2].map(i => Math.min(...arr.filter((_, j) => j % 3 === i))); a.max = [0, 1, 2].map(i => Math.max(...arr.filter((_, j) => j % 3 === i))); }
+    accs.push(a); return accs.length - 1; };
+  const materials = [], prs = [];
+  if (tex.ind.length) { materials.push({ name: 'Impression', doubleSided: true, pbrMetallicRoughness: { baseColorTexture: { index: 0 }, metallicFactor: 0, roughnessFactor: PK.finish === 'brillant' ? .35 : .8 } });
+    prs.push({ attributes: { POSITION: addAcc(tex.pos, 'VEC3', 5126, 34962), TEXCOORD_0: addAcc(tex.uv, 'VEC2', 5126, 34962) }, indices: addAcc(tex.ind, 'SCALAR', 5125, 34963), material: 0 }); }
+  for (const g of flat.values()) { const [r, gg, bb, a] = g.color, lin = v => (v / 255) ** 2.2; materials.push({ name: 'Contenant', doubleSided: true, ...(a < 1 ? { alphaMode: 'BLEND' } : {}), pbrMetallicRoughness: { baseColorFactor: [lin(r), lin(gg), lin(bb), a], metallicFactor: g.metal ? .9 : 0, roughnessFactor: g.metal ? .3 : .5 } });
+    prs.push({ attributes: { POSITION: addAcc(g.pos, 'VEC3', 5126, 34962) }, indices: addAcc(g.ind, 'SCALAR', 5125, 34963), material: materials.length - 1 }); }
+  const imgView = addView(png);
+  const name = packName(p), json = { asset: { version: '2.0', generator: 'Tangente' }, scene: 0, scenes: [{ nodes: [0] }], nodes: [{ name, mesh: 0 }], meshes: [{ name, primitives: prs }],
+    materials, accessors: accs, bufferViews: views, buffers: [{ byteLength: off }], images: [{ bufferView: imgView, mimeType: 'image/png', name: 'Dessin' }], textures: [{ source: 0, sampler: 0 }], samplers: [{ magFilter: 9729, minFilter: 9987 }] };
+  if (!tex.ind.length) { delete json.textures; delete json.samplers; }
+  const J = new TextEncoder().encode(JSON.stringify(json)), jl = Math.ceil(J.length / 4) * 4, bl = Math.ceil(off / 4) * 4, out = new Uint8Array(12 + 8 + jl + 8 + bl), dv = new DataView(out.buffer);
+  dv.setUint32(0, 0x46546C67, true); dv.setUint32(4, 2, true); dv.setUint32(8, out.length, true);
+  dv.setUint32(12, jl, true); dv.setUint32(16, 0x4E4F534A, true); out.set(J, 20); out.fill(0x20, 20 + J.length, 20 + jl);
+  dv.setUint32(20 + jl, bl, true); dv.setUint32(24 + jl, 0x004E4942, true); let at = 28 + jl; for (const ch of chunks) { out.set(ch, at); at += ch.byteLength; }
+  download(new Blob([out], { type: 'model/gltf-binary' }), `${name.replace(/[\\/:*?"<>|]+/g, '-')}.glb`);
+  toast('Exporté pour Blender : dans Blender, Fichier › Importer › glTF 2.0 (.glb)');
+}
 const PAPER = { mat: '#F4F2EC', brillant: '#F7F6F2', kraft: '#B9905F', blanc: '#FAFAF7' };
 function render3D(cv, { transparent = false } = {}) {
   const cp = curPack(), L = cp && packLayout(cp); const x = cv.getContext('2d'), Wc = cv.width, Hc = cv.height; x.setTransform(1, 0, 0, 1, 0, 0); x.clearRect(0, 0, Wc, Hc);
@@ -537,7 +597,8 @@ function dimsSec(p, M) {
     el('label', { class: 'case' }, el('input', { type: 'checkbox', checked: !p.noTags, onchange: q => set('noTags', !q.target.checked, true) }), 'Afficher le nom et les dimensions des faces'),
     el('div', { class: 'rangee' }, el('button', { type: 'button', class: 'btn', onclick: ev => { const a = ev.currentTarget, d = el('div', { class: 'pop menu', role: 'menu' }, [...Object.entries(PACK_MODELS), ...myModels().map(c => [c, c])].map(([id, m]) => el('button', { type: 'button', role: 'menuitem', onclick: () => { closePops(); packCreate(id, p); } }, m.name))); closePops(); document.body.append(d); placePop(d, a.getBoundingClientRect()); d.querySelector('button').focus(); } }, 'Changer de modèle'),
       el('button', { type: 'button', class: 'btn', onclick: () => { PK.choose = true; packPanel(); } }, 'Nouveau packaging'),
-      !PK.open3d && el('button', { type: 'button', class: 'btn', onclick: () => { PK.open3d = true; packPanel(); } }, 'Voir en 3D')),
+      !PK.open3d && el('button', { type: 'button', class: 'btn', onclick: () => { PK.open3d = true; packPanel(); } }, 'Voir en 3D'),
+      el('button', { type: 'button', class: 'btn', title: 'Un fichier .glb (glTF) : la boîte en 3D avec son dessin, pliée comme dans l’aperçu. Dans Blender : Fichier › Importer › glTF 2.0', onclick: () => packExportGlb(p) }, 'Exporter pour Blender')),
     M.custom && el('p', { class: 'vide' }, M.view === 'fold' ? 'Modèle perso : ses pans sont trouvés le long des plis et se plient dans l’aperçu 3D. Pour changer sa taille ou sa forme, modifie le dessin d’origine et recrée le modèle.' : 'Modèle perso : pour changer sa taille ou sa forme, modifie le dessin d’origine et recrée le modèle. Aucun pli ne sépare la découpe en pans : l’aperçu le montre à plat.'),
     el('div', { class: 'pk-legende' }, [['cut', 'Coupe'], ['fold', 'Pli'], ['glue', 'Colle'], ['bleed', 'Fond perdu'], ['safe', 'Sécurité']].map(([k, l]) => el('span', {}, el('i', { style: `background:${PK_COL[k]}` }), l))));
 }
